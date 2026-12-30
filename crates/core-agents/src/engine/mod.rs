@@ -187,6 +187,11 @@ impl Engine {
         &self.executor
     }
 
+    /// The tools and step handlers (the MCP server lists tools from it).
+    pub fn registry(&self) -> &Arc<ToolRegistry> {
+        &self.registry
+    }
+
     /// A context for work the app starts itself on behalf of `source`.
     fn app_ctx(&self, source: Source) -> ToolCtx {
         ToolCtx::new(source, self.policy.clone(), (self.clock)())

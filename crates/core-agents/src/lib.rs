@@ -42,6 +42,7 @@ pub mod exec;
 pub mod fingerprint;
 pub mod ids;
 pub mod journal;
+pub mod mcp;
 pub mod plan;
 pub mod policy;
 pub mod registry;

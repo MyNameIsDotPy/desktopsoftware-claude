@@ -5,6 +5,7 @@
 //! `projects`, `shell`...). Each module has its own `register` function that
 //! adds its tools and step handlers to a [`ToolRegistry`](crate::ToolRegistry).
 
+pub mod engine;
 pub mod files;
 pub mod projects;
 pub mod system;
