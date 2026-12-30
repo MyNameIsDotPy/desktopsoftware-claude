@@ -80,7 +80,9 @@ and changed nothing, and the MCP tool worked.
 - No files: the config goes in env `OPENCODE_CONFIG_CONTENT`, with
   `OPENCODE_DISABLE_PROJECT_CONFIG=1`.
 - `opencode run --standalone --archived --format json -m <provider/model>
-  --agent utility-locked`, prompt on stdin. `--standalone` is required: the
+  --agent utility-locked`, prompt on stdin. The user's global config is
+  loaded, by product decision: their providers and plugins work, and their own
+  MCP servers are loaded but denied by the agent. `--standalone` is required: the
   background service doesn't see the env. `-m` is always passed, because the
   default free model can hit its limit (429).
 - Agent permissions: deny `*`, then one explicit allow per tool
