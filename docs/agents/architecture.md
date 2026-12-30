@@ -87,15 +87,18 @@ Pure logic, unit-testable, Windows calls behind small traits.
 - `tools/` — `files`, `projects`, `system`, `shell` (see [tools.md](tools.md)).
 - `runner/` — the `Runner` trait, `claude`, `opencode` (spawn + stream parse),
   `ollama` (HTTP client + tool loop), `standin` support for tests.
-- `mcp` — protocol glue between `rmcp` and the registry (tool list, call,
-  progress notifications). The HTTP listener itself lives in the app.
+- `mcp` — the whole MCP server: protocol (tool list, call, progress
+  notifications), the HTTP listener on `127.0.0.1`, token and Origin/Host
+  checks. It is here rather than in the app so it can be tested without Tauri
+  (decided at T1.9).
 
 ### `crates/app/src/agents/` (Tauri wiring)
 
 - `mod.rs` — `AgentsState` managed in `setup`, started after the other
   `manage` calls, stopped on `RunEvent::Exit`.
-- `mcp.rs` — the HTTP listener on `127.0.0.1`, token and Origin/Host checks,
-  maps a token to a source (external client or a run).
+- `mcp.rs` — starts and stops `core_agents::mcp` on Tauri's runtime, and
+  provides the tokens (external client and per-run) and the current path
+  policy.
 - `ipc.rs` — `agents_*` commands for the frontend.
 - `runs.rs` — starts and stops runs, streams their events, cancellation.
 - `bg.rs` — scheduler and folder watcher (tray-time only).
