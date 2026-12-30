@@ -10,3 +10,4 @@ tools.md          every tool an agent can call, its tier and milestone
 security.md       threats, mitigations, the elevated helper, PR checklist
 plan.md           milestones and tasks (one issue and one PR each)
 team-workflow.md  how the team works: branches, checks, rules
+ipc.md            the agents_* commands and agents:// events (frontend spec)

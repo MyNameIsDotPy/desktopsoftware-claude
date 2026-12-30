@@ -1,0 +1,265 @@
+// Copyright 2026 Tahsan Ahmed Rafat and contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Tests of [`Agents`] with an in-memory store, a no-op step handler and
+//! recording events and audit: nothing touches the user's folders.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::Duration;
+
+use core_agents::engine::{RecordingAudit, RecordingEvents};
+use core_agents::store::{NewRun, PlanState, RunState};
+use core_agents::{
+    AgentStore, Plan, PlanId, RunId, RunnerKind, Step, StepHandler, ToolCtx, ToolError,
+    ToolRegistry,
+};
+use serde_json::json;
+
+use super::events::tests::{Recorder, plan};
+use super::ipc::{ApproveView, PlanView};
+use super::policy::AppPolicy;
+use super::tokens::AgentTokens;
+use super::*;
+
+/// A step kind that changes nothing.
+struct Noop;
+
+impl StepHandler for Noop {
+    fn kind(&self) -> &'static str {
+        "files.move"
+    }
+    fn needs_admin(&self, _: &Step) -> bool {
+        false
+    }
+    fn run(&self, _: &ToolCtx, _: &Step) -> Result<serde_json::Value, ToolError> {
+        Ok(json!({}))
+    }
+    fn undo(&self, _: &ToolCtx, _: &Step, _: &serde_json::Value) -> Result<(), ToolError> {
+        Ok(())
+    }
+}
+
+struct Fixture {
+    agents: Agents,
+    store: Arc<AgentStore>,
+    audit: Arc<RecordingAudit>,
+    events: Arc<RecordingEvents>,
+    now: Arc<AtomicI64>,
+}
+
+fn fixture_with(store: Arc<AgentStore>) -> Fixture {
+    let mut registry = ToolRegistry::new();
+    registry.register_step(Arc::new(Noop)).unwrap();
+    let (policy, _) = AppPolicy::load(Some(&[]), Vec::new()).unwrap();
+    let audit = Arc::new(RecordingAudit::default());
+    let events = Arc::new(RecordingEvents::default());
+    let now = Arc::new(AtomicI64::new(2_000));
+    let clock_now = now.clone();
+    let agents = Agents::from_parts(Parts {
+        store: store.clone(),
+        registry,
+        policy,
+        events: events.clone(),
+        emit: Arc::new(Recorder::default()),
+        audit: audit.clone(),
+        tokens: AgentTokens::new(Some("c".repeat(64)), Arc::new(|| Duration::from_secs(600))),
+        token_path: std::env::temp_dir().join("app-agents-never-written.token"),
+        token_error: None,
+        clock: Arc::new(move || clock_now.load(Ordering::SeqCst)),
+    });
+    Fixture {
+        agents,
+        store,
+        audit,
+        events,
+        now,
+    }
+}
+
+fn fixture() -> Fixture {
+    fixture_with(Arc::new(AgentStore::open_in_memory().unwrap()))
+}
+
+fn pending_plan(store: &AgentStore) -> Plan {
+    let plan = plan();
+    store.insert_plan(&plan).unwrap();
+    plan
+}
+
+#[test]
+fn approve_without_a_waiter_runs_the_plan_as_the_user() {
+    let f = fixture();
+    let plan = pending_plan(&f.store);
+    let outcome = f.agents.approve(&plan.id, &plan.hash).unwrap();
+    let view = ApproveView::from(outcome);
+    let ApproveView::Executed { report } = &view else {
+        panic!("expected it to run here: {view:?}");
+    };
+    assert_eq!(report.state, PlanState::Done);
+    let record = f.agents.plan(&plan.id).unwrap();
+    assert_eq!(record.state, PlanState::Done);
+    assert_eq!(record.decided_by.as_deref(), Some("user"));
+    let json = serde_json::to_value(&view).unwrap();
+    assert_eq!(json["kind"], "executed");
+    assert_eq!(json["report"]["state"], "done");
+    assert!(!f.audit.entries().is_empty());
+    f.agents.shutdown_upkeep_for_tests();
+}
+
+#[test]
+fn approve_needs_the_shown_hash() {
+    let f = fixture();
+    let plan = pending_plan(&f.store);
+    assert!(f.agents.approve(&plan.id, &"0".repeat(64)).is_err());
+    assert_eq!(f.agents.plan(&plan.id).unwrap().state, PlanState::Pending);
+    f.agents.shutdown_upkeep_for_tests();
+}
+
+#[test]
+fn deny_and_pending_views() {
+    let f = fixture();
+    let plan = pending_plan(&f.store);
+    let pending = f.agents.pending().unwrap();
+    assert_eq!(pending.plans.len(), 1);
+    let record = f.agents.deny(&plan.id, Some("not now")).unwrap();
+    assert_eq!(record.state, PlanState::Denied);
+    assert!(f.agents.pending().unwrap().plans.is_empty());
+    assert!(f.events.events().iter().any(|e| matches!(
+        e,
+        core_agents::engine::EngineEvent::PlanDecided {
+            state: PlanState::Denied,
+            ..
+        }
+    )));
+    f.agents.shutdown_upkeep_for_tests();
+}
+
+#[test]
+fn plan_view_has_what_the_dialog_shows() {
+    let f = fixture();
+    let plan = pending_plan(&f.store);
+    let record = f.agents.plan(&plan.id).unwrap();
+    let reports = f.agents.engine().executor().step_reports(&record).unwrap();
+    let view = PlanView::of(&record, &reports);
+    let json = serde_json::to_value(&view).unwrap();
+    assert_eq!(json["planId"], plan.id.as_str());
+    assert_eq!(json["state"], "pending");
+    assert_eq!(json["actor"], "mcp:mcp");
+    assert_eq!(json["source"], json!({"kind": "external", "client": "mcp"}));
+    assert_eq!(json["needsAdmin"], false);
+    assert_eq!(json["risk"], "medium");
+    assert_eq!(json["undoable"], "yes");
+    assert_eq!(json["hash"], plan.hash.as_str());
+    assert_eq!(
+        json["steps"][0],
+        json!({
+            "index": 0,
+            "kind": "files.move",
+            "describe": "Move a.png into Images",
+            "risk": "medium",
+            "undoable": true,
+            "status": "notRun",
+            "error": null,
+        })
+    );
+    // No raw arguments or step parameters.
+    assert!(json.get("args").is_none());
+    assert!(json["steps"][0].get("params").is_none());
+    f.agents.shutdown_upkeep_for_tests();
+}
+
+#[test]
+fn undo_after_approval() {
+    let f = fixture();
+    let plan = pending_plan(&f.store);
+    f.agents.approve(&plan.id, &plan.hash).unwrap();
+    let report = f.agents.undo_plan(&plan.id).unwrap();
+    assert_eq!(report.undone, vec![0]);
+    assert!(f.agents.undo_step(&plan.id, 0).is_err(), "already undone");
+    f.agents.shutdown_upkeep_for_tests();
+}
+
+#[test]
+fn unknown_plans_are_not_found() {
+    let f = fixture();
+    let id = PlanId::new();
+    let error = f.agents.plan(&id).unwrap_err().to_string();
+    assert!(error.contains("was not found"), "{error}");
+    f.agents.shutdown_upkeep_for_tests();
+}
+
+#[test]
+fn start_up_marks_unfinished_runs_failed() {
+    let store = Arc::new(AgentStore::open_in_memory().unwrap());
+    let run = RunId::new();
+    store
+        .insert_run(&NewRun {
+            id: run.clone(),
+            runner: RunnerKind::Ollama,
+            started_by: "user".into(),
+            title: "t".into(),
+            prompt: "p".into(),
+            folders: Vec::new(),
+            model: None,
+            started_ms: 1,
+        })
+        .unwrap();
+    let f = fixture_with(store);
+    assert_eq!(
+        f.store.get_run(&run).unwrap().unwrap().state,
+        RunState::Failed
+    );
+    f.agents.shutdown_upkeep_for_tests();
+}
+
+#[test]
+fn upkeep_expires_due_plans() {
+    let f = fixture();
+    let plan = pending_plan(&f.store);
+    f.now.store(plan.expires_ms + 1, Ordering::SeqCst);
+    let mut last = None;
+    upkeep_once(f.agents.engine(), &f.store, plan.expires_ms + 1, &mut last);
+    assert_eq!(last, Some(plan.expires_ms + 1));
+    assert_eq!(f.agents.plan(&plan.id).unwrap().state, PlanState::Expired);
+    f.agents.shutdown_upkeep_for_tests();
+}
+
+#[test]
+fn connection_info_and_rotation() {
+    let folder = std::env::temp_dir().join(format!("app-agents-rotate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut f = fixture();
+    f.agents.token_path = folder.join(tokens::TOKEN_FILE);
+    let (url, token) = f.agents.connection().unwrap();
+    assert_eq!(url, None, "the server is not running");
+    assert_eq!(token, "c".repeat(64));
+    f.agents.rotate_token().unwrap();
+    let (_, rotated) = f.agents.connection().unwrap();
+    assert_ne!(rotated, token);
+    assert_eq!(
+        tokens::load_or_create(&f.agents.token_path).unwrap(),
+        rotated
+    );
+    use core_agents::mcp::TokenAuth;
+    assert!(f.agents.tokens().resolve(&token).is_none());
+    assert!(f.agents.tokens().resolve(&rotated).is_some());
+    f.agents.shutdown_upkeep_for_tests();
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn the_registry_has_the_app_tools() {
+    let store = Arc::new(AgentStore::open_in_memory().unwrap());
+    let registry = registry(store).unwrap();
+    let names: Vec<String> = registry.specs().into_iter().map(|s| s.name).collect();
+    for name in [
+        "roots_list",
+        "files_list",
+        "system_overview",
+        "projects_find",
+    ] {
+        assert!(names.iter().any(|n| n == name), "{name} in {names:?}");
+    }
+}
