@@ -42,8 +42,6 @@ pub use auth::{Session, TokenAuth, TokenTable, constant_time_eq};
 pub use handler::{CHANGE_SUFFIX, annotations_for};
 
 use crate::engine::Engine;
-use crate::policy::PathPolicy;
-use crate::tool::Source;
 
 /// The default port (`agents.mcpPort`).
 pub const DEFAULT_PORT: u16 = 47615;
@@ -70,21 +68,9 @@ impl Default for McpConfig {
     }
 }
 
-/// Gives each tool call the path policy in force for its caller.
-pub trait PolicySource: Send + Sync {
-    /// The policy for a call by `source`, as it is now.
-    fn snapshot(&self, source: &Source) -> Arc<PathPolicy>;
-}
-
-/// The same policy for every caller.
-#[derive(Debug, Clone)]
-pub struct FixedPolicy(pub Arc<PathPolicy>);
-
-impl PolicySource for FixedPolicy {
-    fn snapshot(&self, _source: &Source) -> Arc<PathPolicy> {
-        self.0.clone()
-    }
-}
+// The policy source lives in `policy` (the engine uses it too); re-exported
+// here so `core_agents::mcp::PolicySource` keeps working.
+pub use crate::policy::{FixedPolicy, PolicySource};
 
 /// Why the server could not start.
 #[derive(Debug, thiserror::Error)]

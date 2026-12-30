@@ -17,9 +17,11 @@ use crate::approval::{QueueTiming, RUN_STOPPED, WaitMode};
 use crate::engine::{ApproveOutcome, EngineParts, USER_ACTOR};
 use crate::error::ToolError;
 use crate::plan::{PlanDraft, Step, Undoable};
+use crate::policy::PathPolicy;
 use crate::registry::ToolRegistry;
 use crate::step::StepHandler;
 use crate::store::{AgentStore, PlanState};
+use crate::tool::Source;
 use crate::tool::{Risk, Tier, Tool, ToolCtx, ToolOutcome, ToolResult, ToolSpec};
 
 const PROTOCOL: &str = "2025-06-18";

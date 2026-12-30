@@ -4,7 +4,8 @@ crates/core-agents/src/mcp/
 The MCP server: the app's tools for AI agents over Streamable HTTP on
 127.0.0.1 (rmcp + axum). No approve, deny or undo path exists here.
 
-  mod.rs      McpServer::start, RunningServer, McpConfig, PolicySource,
+  mod.rs      McpServer::start, RunningServer, McpConfig, PolicySource
+              (re-exported from policy/),
               McpError; port choice (loopback only, next 20 ports)
   auth.rs     Session, TokenAuth, TokenTable, constant-time comparison
   http.rs     axum router and guards: body limit, Host/Origin, bearer token,

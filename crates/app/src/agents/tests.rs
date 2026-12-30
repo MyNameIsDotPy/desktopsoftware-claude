@@ -22,8 +22,11 @@ use super::policy::AppPolicy;
 use super::tokens::AgentTokens;
 use super::*;
 
-/// A step kind that changes nothing.
-struct Noop;
+/// The policy the last step ran or was undone with.
+type Seen = Arc<std::sync::Mutex<Option<Arc<PathPolicy>>>>;
+
+/// A step kind that changes nothing; it notes the policy it was given.
+struct Noop(Seen);
 
 impl StepHandler for Noop {
     fn kind(&self) -> &'static str {
@@ -32,10 +35,12 @@ impl StepHandler for Noop {
     fn needs_admin(&self, _: &Step) -> bool {
         false
     }
-    fn run(&self, _: &ToolCtx, _: &Step) -> Result<serde_json::Value, ToolError> {
+    fn run(&self, ctx: &ToolCtx, _: &Step) -> Result<serde_json::Value, ToolError> {
+        *self.0.lock().unwrap() = Some(ctx.policy.clone());
         Ok(json!({}))
     }
-    fn undo(&self, _: &ToolCtx, _: &Step, _: &serde_json::Value) -> Result<(), ToolError> {
+    fn undo(&self, ctx: &ToolCtx, _: &Step, _: &serde_json::Value) -> Result<(), ToolError> {
+        *self.0.lock().unwrap() = Some(ctx.policy.clone());
         Ok(())
     }
 }
@@ -46,11 +51,15 @@ struct Fixture {
     audit: Arc<RecordingAudit>,
     events: Arc<RecordingEvents>,
     now: Arc<AtomicI64>,
+    seen: Seen,
 }
 
 fn fixture_with(store: Arc<AgentStore>) -> Fixture {
     let mut registry = ToolRegistry::new();
-    registry.register_step(Arc::new(Noop)).unwrap();
+    let seen = Seen::default();
+    registry
+        .register_step(Arc::new(Noop(seen.clone())))
+        .unwrap();
     let (policy, _) = AppPolicy::load(Some(&[]), Vec::new()).unwrap();
     let audit = Arc::new(RecordingAudit::default());
     let events = Arc::new(RecordingEvents::default());
@@ -75,6 +84,7 @@ fn fixture_with(store: Arc<AgentStore>) -> Fixture {
         audit,
         events,
         now,
+        seen,
     }
 }
 
@@ -183,6 +193,32 @@ fn undo_after_approval() {
     let report = f.agents.undo_plan(&plan.id).unwrap();
     assert_eq!(report.undone, vec![0]);
     assert!(f.agents.undo_step(&plan.id, 0).is_err(), "already undone");
+    f.agents.shutdown_upkeep_for_tests();
+}
+
+/// The policy the last step saw is the one in force right now.
+fn saw_the_current_policy(f: &Fixture) -> bool {
+    let seen = f.seen.lock().unwrap().clone().expect("a step ran");
+    Arc::ptr_eq(&seen, &f.agents.policy().current())
+}
+
+#[test]
+fn approve_and_undo_use_the_policy_in_force_after_the_folders_change() {
+    let f = fixture();
+    let plan = pending_plan(&f.store);
+    // The folders change after the engine was built (as agents_roots_set
+    // does): the approval runs with the new policy.
+    f.agents
+        .policy()
+        .replace(PathPolicy::new(Vec::new(), Vec::new()).unwrap(), Vec::new());
+    f.agents.approve(&plan.id, &plan.hash).unwrap();
+    assert!(saw_the_current_policy(&f));
+    // And again before the undo.
+    f.agents
+        .policy()
+        .replace(PathPolicy::new(Vec::new(), Vec::new()).unwrap(), Vec::new());
+    f.agents.undo_step(&plan.id, 0).unwrap();
+    assert!(saw_the_current_policy(&f));
     f.agents.shutdown_upkeep_for_tests();
 }
 
