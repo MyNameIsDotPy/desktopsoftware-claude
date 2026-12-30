@@ -49,6 +49,7 @@ pub mod mcp;
 pub mod plan;
 pub mod policy;
 pub mod registry;
+pub mod runner;
 pub mod step;
 pub mod store;
 pub mod tool;

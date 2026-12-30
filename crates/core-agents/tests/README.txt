@@ -7,3 +7,5 @@ Integration tests of core-agents.
                   only) and checks the shape of the answer, never specific
                   hardware. Nothing is changed; when the PC can't give the
                   data, a test returns early instead of failing.
+  standins/       the stand-in runner CLI and its fixtures (see
+                  standins/README.txt)

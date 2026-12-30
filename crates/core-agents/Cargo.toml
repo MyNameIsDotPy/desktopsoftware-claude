@@ -71,6 +71,14 @@ test-helper = []
 # loopback, so no TLS backend); the version the other crates use.
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }
 
+# The stand-in runner CLI (T2.6) that the runner tests start instead of
+# Claude Code or OpenCode; standard library only, never shipped.
+[[bin]]
+name = "core-agents-standin"
+path = "tests/standins/standin.rs"
+test = false
+doc = false
+
 [target.'cfg(windows)'.dependencies]
 # Known Folder paths, long/short names, attributes and final paths for the
 # path policy (Win32_Security only for CreateFileW's signature).

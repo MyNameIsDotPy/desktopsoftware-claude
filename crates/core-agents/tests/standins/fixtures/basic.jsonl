@@ -1,0 +1,6 @@
+{"type":"start","session":"ses_standin_1"}
+{"type":"thinking"}
+{"type":"tool","name":"files_list","args":"Downloads"}
+{"type":"result","name":"files_list","ok":true,"summary":"3 entries"}
+{"type":"text","text":"Downloads has 3 files."}
+{"type":"finish","reason":"stop"}

@@ -29,3 +29,6 @@ parallel without editing a shared enum:
   mcp/            the MCP server on 127.0.0.1: guards, tokens, tools/list and
                   tools/call only (see mcp/README.txt)
   tools/          the tools, one module per family (see tools/README.txt)
+  runner/         Runner trait, RunEvent, ProcessRunner (pipes, Job Object,
+                  de-elevated start, timeouts), RunGuard (per-run token),
+                  RunRecorder (events into the store) (see runner/README.txt)
