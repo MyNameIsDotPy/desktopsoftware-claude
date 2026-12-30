@@ -152,6 +152,11 @@ Added after review of T1.2:
 - **Root resolution:** a root whose path passes through a link or junction
   (other than OneDrive) is refused, both when added and when loaded.
 - **Overlap:** overlapping roots are refused.
+- **Re-checking:** `check_write` repeats the root's final-path check on every
+  call, while `check_read` relies on the check made at add and load time.
+  `subst` and mapped network drives fail that check and can't be roots.
+  Listing an online-only OneDrive folder may make OneDrive fetch the folder
+  listing. That is metadata, so it is allowed.
 
 ## ADR-009 Undo journal, manifest first
 
