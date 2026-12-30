@@ -299,6 +299,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             ipc::commands::app_ready,
+            jobs::job_cancel,
             ipc::color::display_color_state,
             ipc::color::display_color_preview,
             ipc::color::display_color_commit,

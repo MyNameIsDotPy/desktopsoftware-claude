@@ -13,6 +13,8 @@ export interface JobProgress {
   /** 0-100, or null while the amount of work is unknown. */
   percent: number | null;
   message: string;
+  /** The job can be stopped with `job_cancel`. */
+  cancellable: boolean;
 }
 
 export interface JobDone {

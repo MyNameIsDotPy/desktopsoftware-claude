@@ -20,6 +20,8 @@ export interface Notice {
   running?: boolean;
   /** 0-100 or null (indeterminate) while running. */
   percent?: number | null;
+  /** The running job can be cancelled (`job_cancel`). */
+  cancellable?: boolean;
   undo?: JobUndo;
   /** The undo has been performed. */
   undone?: boolean;
@@ -98,16 +100,25 @@ export const useNotifications = create<NotificationState>()(
         },
         jobProgress: (progress) => {
           const existing = runningNotice(progress.id);
+          const { cancellable } = progress;
           if (!existing) {
             add(
-              { tone: 'accent', title: progress.title, message: progress.message, jobId: progress.id, running: true, percent: progress.percent },
+              {
+                tone: 'accent',
+                title: progress.title,
+                message: progress.message,
+                jobId: progress.id,
+                running: true,
+                percent: progress.percent,
+                cancellable,
+              },
               null,
             );
             return;
           }
           set((state) => ({
             history: state.history.map((notice) =>
-              notice.id === existing.id ? { ...notice, message: progress.message, percent: progress.percent } : notice,
+              notice.id === existing.id ? { ...notice, message: progress.message, percent: progress.percent, cancellable } : notice,
             ),
           }));
         },
@@ -120,6 +131,7 @@ export const useNotifications = create<NotificationState>()(
             jobId: done.id,
             running: false,
             percent: 100,
+            cancellable: false,
             ...(done.undo ? { undo: done.undo } : {}),
           };
           const ms = done.undo ? TOAST_WITH_UNDO_MS : TOAST_MS;

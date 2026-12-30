@@ -12,7 +12,7 @@ describe('job notices', () => {
 
   it('turns the running notice into the finished one', () => {
     const { jobProgress, jobDone } = useNotifications.getState();
-    jobProgress({ id: 'job-1', kind: 'clean', title: 'Clean', percent: 10, message: 'Moving' });
+    jobProgress({ id: 'job-1', kind: 'clean', title: 'Clean', percent: 10, message: 'Moving', cancellable: false });
     jobDone(done());
     expect(history()).toHaveLength(1);
     expect(history()[0]).toMatchObject({ running: false, message: 'Freed 1 GB' });
@@ -21,11 +21,19 @@ describe('job notices', () => {
   it('never touches a finished notice with the same id, nor lends its undo', () => {
     const { jobProgress, jobDone } = useNotifications.getState();
     jobDone(done({ undo: { kind: 'quarantineRestore', ids: ['old'] } }));
-    jobProgress({ id: 'job-1', kind: 'debloat', title: 'Debloat', percent: 10, message: 'Applying' });
+    jobProgress({ id: 'job-1', kind: 'debloat', title: 'Debloat', percent: 10, message: 'Applying', cancellable: false });
     jobDone(done({ title: 'Debloat', summary: '2 applied' }));
     expect(history().map((notice) => notice.message)).toEqual(['2 applied', 'Freed 1 GB']);
     expect(history()[0]?.undo).toBeUndefined();
     expect(history()[1]?.undo).toEqual({ kind: 'quarantineRestore', ids: ['old'] });
+  });
+
+  it('keeps a job cancellable only while it runs', () => {
+    const { jobProgress, jobDone } = useNotifications.getState();
+    jobProgress({ id: 'job-1', kind: 'agent', title: 'Agent', percent: null, message: 'Thinking', cancellable: true });
+    expect(history()[0]).toMatchObject({ running: true, cancellable: true });
+    jobDone(done({ ok: false, summary: 'Cancelled before it finished.' }));
+    expect(history()[0]).toMatchObject({ running: false, cancellable: false });
   });
 
   it('offers to put back only the startup entry removed last', () => {

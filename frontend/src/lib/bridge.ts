@@ -86,13 +86,22 @@ async function mockInvoke<T>(command: string, args?: Record<string, unknown>): P
     case 'clean_execute': {
       // Mirror the backend job events so toasts and Undo can be previewed.
       const id = `mock-job-${Date.now()}`;
-      mockEmit('job://progress', { id, kind: 'clean', title: 'Clean User temp', percent: null, message: 'Moving 1,204 files to quarantine' });
+      mockEmit('job://progress', {
+        id, kind: 'clean', title: 'Clean User temp', percent: null, message: 'Moving 1,204 files to quarantine', cancellable: false,
+      });
       await new Promise((resolve) => window.setTimeout(resolve, 1400));
       mockEmit('job://done', {
         id, kind: 'clean', title: 'Clean User temp', ok: true, summary: 'Freed 1.7 GB from 1,198 items, 6 skipped (in use or protected)',
         undo: { kind: 'quarantineRestore', ids: ['q1', 'q2'] }, finishedAtMs: Date.now(),
       });
       return { planId: args?.planId, target: args?.target ?? 'userTemp', receipts: [], freedBytes: 0 } as T;
+    }
+    case 'job_cancel': {
+      // Like the backend: only well-formed ids. No mock job is cancellable,
+      // so there is never a running one to signal.
+      const id = typeof args?.id === 'string' ? args.id : '';
+      if (!/^(mock-)?job-\d+(-\d+)?$/.test(id)) throw new BridgeError('E_INVOKE', 'That is not the id of a job.');
+      return false as T;
     }
     case 'known_folders':
       return [
