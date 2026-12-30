@@ -664,8 +664,12 @@ mod tests {
             out.stderr = "e".repeat(10_000);
             Ok(out)
         }));
+        // The elevation check is injected: CI runners are administrators.
         let mut registry = ToolRegistry::new();
-        super::super::register_with(&mut registry, runner, "http://127.0.0.1:1").unwrap();
+        registry.register_tool(Arc::new(RunCheck::new())).unwrap();
+        registry
+            .register_step(Arc::new(RunCheckHandler::with_elevation(runner, || false)))
+            .unwrap();
         let ctx = root.ctx(Access::Read);
         let store = Arc::new(AgentStore::open_in_memory().unwrap());
         let engine = Engine::new(EngineParts::new(
