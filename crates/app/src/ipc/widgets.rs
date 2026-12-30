@@ -60,6 +60,7 @@ fn record(app: &AppHandle, operation: &str, detail: &str, result: &Result<(), St
     audit.record(
         operation,
         "end",
+        "user",
         Privilege::Standard,
         match result {
             Ok(()) => AuditOutcome::Success,

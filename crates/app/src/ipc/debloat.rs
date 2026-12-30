@@ -63,6 +63,7 @@ pub async fn create_restore_point(app: AppHandle, description: String) -> Result
         audit.record(
             "system.restore_point",
             "end",
+            "user",
             Privilege::Elevated,
             if result.is_ok() {
                 AuditOutcome::Success
@@ -258,6 +259,7 @@ fn debloat_apply_blocking(app: &AppHandle, plan_id: String) -> Result<DebloatRep
     audit.record(
         "debloat.apply",
         "end",
+        "user",
         Privilege::Standard,
         if report.failed_count == 0 {
             AuditOutcome::Success
@@ -314,6 +316,7 @@ fn revert(app: &AppHandle, item_id: String) -> Result<bool, String> {
     audit.record(
         "debloat.revert",
         "end",
+        "user",
         Privilege::Standard,
         if reverted {
             AuditOutcome::Success

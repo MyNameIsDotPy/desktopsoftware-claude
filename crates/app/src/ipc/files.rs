@@ -127,6 +127,7 @@ pub async fn delete_to_bin(app: AppHandle, path: String) -> Result<(), String> {
         audit.record(
             "files.recycle",
             "end",
+            "user",
             core_model::Privilege::Standard,
             if result.is_ok() {
                 core_model::AuditOutcome::Success
@@ -256,6 +257,7 @@ pub async fn delete_many_to_bin(app: AppHandle, paths: Vec<String>) -> Result<Ve
         audit.record(
             "files.recycle",
             "end",
+            "user",
             core_model::Privilege::Standard,
             if failed.is_empty() {
                 core_model::AuditOutcome::Success
@@ -320,6 +322,7 @@ pub fn file_rename(
     audit.record(
         "files.rename",
         "end",
+        "user",
         core_model::Privilege::Standard,
         core_model::AuditOutcome::Success,
         audit.hash_path(&path),

@@ -72,6 +72,7 @@ fn record(audit: &AuditService, operation: &str, result: &Result<(), String>) {
     audit.record(
         operation,
         "end",
+        "user",
         Privilege::Elevated,
         if result.is_ok() {
             AuditOutcome::Success

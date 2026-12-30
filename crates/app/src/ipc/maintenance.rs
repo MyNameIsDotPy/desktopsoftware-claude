@@ -103,6 +103,7 @@ fn clean_execute_blocking(app: &AppHandle, plan_id: String) -> Result<CleanRepor
     audit.record(
         "cleaner.execute",
         "begin",
+        "user",
         privilege,
         AuditOutcome::Success,
         audit.hash_path(&plan.plan_id),
@@ -141,6 +142,7 @@ fn clean_execute_blocking(app: &AppHandle, plan_id: String) -> Result<CleanRepor
     audit.record(
         "cleaner.execute",
         "end",
+        "user",
         privilege,
         if report
             .receipts
@@ -222,6 +224,7 @@ async fn in_quarantine<T: Send + 'static>(
         audit.record(
             operation,
             "end",
+            "user",
             Privilege::Standard,
             if result.is_ok() {
                 AuditOutcome::Success
@@ -330,6 +333,7 @@ pub fn startup_set(
     audit.record(
         "startup.set",
         "end",
+        "user",
         Privilege::Standard,
         if result.is_ok() {
             AuditOutcome::Success
@@ -364,6 +368,7 @@ pub fn startup_delete(
     audit.record(
         "startup.delete",
         "end",
+        "user",
         Privilege::Standard,
         if result.is_ok() {
             AuditOutcome::Success
@@ -388,6 +393,7 @@ pub fn startup_add(
     audit.record(
         "startup.add",
         "end",
+        "user",
         Privilege::Standard,
         if result.is_ok() {
             AuditOutcome::Success
@@ -429,6 +435,7 @@ pub fn startup_restore(
     audit.record(
         "startup.restore",
         "end",
+        "user",
         Privilege::Standard,
         if result.is_ok() {
             AuditOutcome::Success
