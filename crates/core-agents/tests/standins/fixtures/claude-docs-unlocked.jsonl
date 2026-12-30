@@ -1,0 +1,2 @@
+{"type":"system","subtype":"init","session_id":"0b6e1c1e-0000-4000-8000-000000000001","tools":["Bash","Read","mcp__utility__roots_list"],"mcp_servers":[{"name":"utility","status":"connected"}],"permissionMode":"dontAsk"}
+#!hang

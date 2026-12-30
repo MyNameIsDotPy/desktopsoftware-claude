@@ -59,6 +59,13 @@ pub const ELEVATED_UNAVAILABLE: &str = "Agents can't start while the app runs as
 pub trait LineParser: Send {
     /// The events of `line` (without its line break).
     fn parse_line(&mut self, line: &str) -> Vec<RunEvent>;
+
+    /// Checked after each line: a reason to stop the run at once (e.g. the
+    /// runner reports tools its lock-down should have removed). The tree is
+    /// ended and the run fails with this sentence.
+    fn abort_reason(&self) -> Option<String> {
+        None
+    }
 }
 
 impl<F: FnMut(&str) -> Vec<RunEvent> + Send> LineParser for F {
@@ -291,6 +298,7 @@ impl ProcessRunner {
 /// What the readers tell the supervisor.
 enum Msg {
     Event(RunEvent),
+    Abort(String),
     StdoutClosed,
 }
 
@@ -304,6 +312,8 @@ enum Stop {
     WaitTimeout,
     /// Still running [`Timeouts::after_finish`] after it finished.
     StalledAfterFinish,
+    /// The parser asked to stop ([`LineParser::abort_reason`]).
+    Aborted,
 }
 
 /// The shared end result, filled once by the supervisor.
@@ -412,6 +422,10 @@ fn stdout_reader(
                     return;
                 }
             }
+            if let Some(reason) = parser.abort_reason() {
+                let _ = tx.send(Msg::Abort(reason));
+                return;
+            }
         }
         let _ = tx.send(Msg::StdoutClosed);
     })
@@ -451,6 +465,9 @@ fn outcome(stop: Stop, finished: bool, stderr_tail: &str) -> ExitOutcome {
         Stop::Idle => ExitOutcome::TimedOut { idle: true },
         Stop::Exited(0) if finished => ExitOutcome::Completed,
         Stop::StalledAfterFinish => ExitOutcome::Completed,
+        Stop::Aborted => ExitOutcome::Failed {
+            message: "The run was stopped.".to_owned(),
+        },
         Stop::Exited(0) => ExitOutcome::Failed {
             message: "The runner ended without finishing its answer.".to_owned(),
         },
@@ -573,8 +590,14 @@ struct SupervisorState {
 }
 
 impl SupervisorState {
-    /// Forwards one reader message; `true` when stdout closed.
-    fn forward(&self, msg: Msg, finished: &mut Option<Instant>) -> bool {
+    /// Forwards one reader message; `true` when stdout closed (or the
+    /// parser asked to stop, kept in `abort`).
+    fn forward(
+        &self,
+        msg: Msg,
+        finished: &mut Option<Instant>,
+        abort: &mut Option<String>,
+    ) -> bool {
         match msg {
             Msg::Event(event) => {
                 if matches!(event, RunEvent::Finished { .. }) && finished.is_none() {
@@ -589,22 +612,30 @@ impl SupervisorState {
                 let _ = self.public_tx.send(event);
                 false
             }
+            Msg::Abort(reason) => {
+                *abort = Some(redact(&reason, &self.secrets));
+                true
+            }
             Msg::StdoutClosed => true,
         }
     }
 
     fn run(self, child: &PipedChild, cancel: &Canceller, wait_timeout: &Canceller, done: &Done) {
         let mut finished: Option<Instant> = None;
+        let mut abort: Option<String> = None;
         let mut stdout_closed = false;
         let stop = loop {
             if !stdout_closed {
                 match self.internal_rx.recv_timeout(POLL) {
-                    Ok(msg) => stdout_closed = self.forward(msg, &mut finished),
+                    Ok(msg) => stdout_closed = self.forward(msg, &mut finished, &mut abort),
                     Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => stdout_closed = true,
                 }
             } else {
                 std::thread::sleep(POLL);
+            }
+            if abort.is_some() {
+                break Stop::Aborted;
             }
             if let Some(code) = child.wait(0) {
                 break Stop::Exited(code);
@@ -641,7 +672,7 @@ impl SupervisorState {
         while !stdout_closed {
             let left = deadline.saturating_duration_since(Instant::now());
             match self.internal_rx.recv_timeout(left) {
-                Ok(msg) => stdout_closed = self.forward(msg, &mut finished),
+                Ok(msg) => stdout_closed = self.forward(msg, &mut finished, &mut abort),
                 Err(_) => break,
             }
         }
@@ -661,7 +692,10 @@ impl SupervisorState {
             .map(|tail| redact(&tail.text(), &self.secrets))
             .unwrap_or_default();
 
-        let outcome = outcome(stop, finished.is_some(), &stderr_tail);
+        let outcome = match (stop, abort) {
+            (Stop::Aborted, Some(message)) => ExitOutcome::Failed { message },
+            _ => outcome(stop, finished.is_some(), &stderr_tail),
+        };
         if let Some(event) = closing_error(&outcome, self.timeouts) {
             let _ = self.public_tx.send(event);
         }

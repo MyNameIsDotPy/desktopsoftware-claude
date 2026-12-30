@@ -27,6 +27,15 @@ the Ollama loop (T3.2) build on these pieces.
                     agent config with one allow per registry tool, argv,
                     OpenCodeParser for --format json, availability checks,
                     list_models
+  claude.rs         ClaudeRunner (T2.4, ADR-006): the verified argument list
+                    with the inline --mcp-config (the only place of the
+                    token), MCP_TOOL_TIMEOUT, ClaudeParser for stream-json
+                    (fails closed on foreign tools or no utility server),
+                    --version/--help availability checks. Never runs a prompt
+                    in tests
+  claude_tests.rs   its tests, on fixtures written from the documentation
+                    (not from a live run); the only real `claude` test is
+                    #[ignore]d and runs --version and --help alone
   opencode_tests.rs its tests: exact argv/config, the recorded stream, fake
                     probes, the stand-in end to end (also against a real MCP
                     server), one live #[ignore] test
