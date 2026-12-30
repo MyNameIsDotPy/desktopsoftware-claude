@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '../../lib/bridge';
+import { useAgentsStore } from '../../stores/agentsStore';
 import { useControlLevel } from '../../stores/controlLevel';
 import { useUiStore } from '../../stores/uiStore';
 import { useWidgetsStore } from '../../stores/widgetsStore';
@@ -59,5 +60,26 @@ describe('Widgets sidebar', () => {
     useUiStore.setState({ view: 'dashboard', mode: 'utility' });
     open();
     expect(screen.queryByRole('switch', { name: 'Widgets' })).toBeNull();
+  });
+});
+
+describe('Agents sidebar', () => {
+  beforeEach(() => {
+    call.mockReset();
+    call.mockResolvedValue(null);
+    useUiStore.setState({ view: 'dashboard', mode: 'utility' });
+  });
+
+  it('is a fourth section with its pages, the pending count and the server', () => {
+    useAgentsStore.setState({
+      status: { available: true, error: null, enabled: true, server: { enabled: true, running: true, port: 47615, url: null, error: null }, url: null, roots: [], skippedRoots: [], pendingCount: 2 },
+    });
+    const first = render(<Sidebar />);
+    fireEvent.click(screen.getByRole('radio', { name: 'Agents' }));
+    expect(useUiStore.getState()).toMatchObject({ mode: 'agents', view: 'agentsPending' });
+    first.unmount();
+    render(<Sidebar />);
+    for (const { label } of ROUTES.filter(({ mode }) => mode === 'agents')) expect(screen.getByRole('button', { name: new RegExp(label) })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Agents: 2 waiting for you, Server on' })).toBeInTheDocument();
   });
 });

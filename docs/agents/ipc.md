@@ -211,6 +211,19 @@ contents, arguments or tokens); fetch details with `agents_plan`.
 | `agents://undo-finished` | `{ planId, index, error: string \| null }` | One step's undo worked or was refused |
 | `agents://server` | `ServerStatus` | The MCP server started, stopped or failed |
 
+## Known gaps (found while building the frontend, T1.11)
+
+- `PlanView` has no tool tier and no command text. The frontend treats a
+  step as a command when the tool is `run_command` or `projects_run_check`,
+  or when the step is high risk, not undoable and the plan needs no admin;
+  it shows the text between backticks in `describe` as the command.
+  Proposed: `tier` on `PlanView` and `command: string | null` on `StepView`.
+- `agents://plan-submitted` does not say whether the agent waits for the
+  answer. The frontend opens the dialog only for `mcp:` actors; plans of
+  runs (`agent:`) wait in Pending. Proposed: `interactive: boolean`.
+- There is no folder picker command; folders are typed as paths and checked
+  by `agents_roots_set`.
+
 When a plan is submitted while the main window is hidden, minimised or not
 focused, and `desktopNotifications` is on, the app also shows a Windows
 notification "Approval needed: An agent wants to: &lt;summary&gt;".

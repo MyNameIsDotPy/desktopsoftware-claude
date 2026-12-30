@@ -46,6 +46,19 @@ export const DISPLAY_COLOR_EVENT = 'displayColor://changed';
 /** Whether the main window can be seen: true or false (matches telemetry::WATCHED_EVENT). */
 export const WATCHED_EVENT = 'metrics://watched';
 
+/** A plan waits for the user (matches agents::events::PLAN_SUBMITTED). */
+export const AGENTS_PLAN_SUBMITTED = 'agents://plan-submitted';
+/** A pending plan was approved, denied or expired (matches agents::events::PLAN_DECIDED). */
+export const AGENTS_PLAN_DECIDED = 'agents://plan-decided';
+/** A step started or finished (matches agents::events::STEP). */
+export const AGENTS_STEP = 'agents://step';
+/** A plan finished executing (matches agents::events::PLAN_FINISHED). */
+export const AGENTS_PLAN_FINISHED = 'agents://plan-finished';
+/** One step's undo worked or was refused (matches agents::events::UNDO_FINISHED). */
+export const AGENTS_UNDO_FINISHED = 'agents://undo-finished';
+/** The MCP server started, stopped or failed (matches agents::events::SERVER). */
+export const AGENTS_SERVER = 'agents://server';
+
 let mockTimer: number | undefined;
 
 /** Plausible, gently wandering metrics so the UI can be built in a browser. */

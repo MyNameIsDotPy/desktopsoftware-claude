@@ -1,4 +1,4 @@
-import { ChevronDown, Gauge, HardDrive, History, LayoutGrid, PanelLeftClose, PanelLeftOpen, PanelsTopLeft, Rocket, ShieldCheck, SlidersHorizontal, Trash2, Wrench } from 'lucide-react';
+import { Bot, ChevronDown, Gauge, HardDrive, History, LayoutGrid, PanelLeftClose, PanelLeftOpen, PanelsTopLeft, Rocket, ShieldCheck, SlidersHorizontal, Trash2, Wrench } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import { cn } from '../../lib/cn';
@@ -6,16 +6,18 @@ import { formatBytes } from '../../lib/format';
 import { GRADE_LABEL, GRADE_TONE } from '../../lib/health';
 import { springSnappy, springSoft } from '../../lib/motion';
 import { useHealth } from '../../lib/useHealth';
+import { useAgentsStore } from '../../stores/agentsStore';
 import { totalJunk, useInsights } from '../../stores/insightsStore';
 import { useUnreadCount } from '../../stores/notificationStore';
 import { saveSettings, useSettingsStore } from '../../stores/settingsStore';
 import { issueCount, updateCount, useDriverStore } from '../../stores/driverStore';
 import { useUiStore } from '../../stores/uiStore';
+import { AgentsCard } from '../agents/AgentsCard';
 import { WidgetsLogo } from '../widgets/WidgetsLogo';
 import { WidgetNav, WidgetsCard } from './WidgetNav';
 import { Label, NavItem } from './NavItem';
 import type { ViewId } from '../../types/models';
-import { GROUP_LABEL, GROUP_ORDER, ROUTES, routeFor } from '../app-shell/routes';
+import { FLAT_GROUPS, GROUP_LABEL, GROUP_ORDER, ROUTES, routeFor } from '../app-shell/routes';
 import type { AppMode, RouteDef, RouteGroup } from '../app-shell/routes';
 import { Badge } from '../ui/Display';
 import { RingGauge } from '../ui/RingGauge';
@@ -30,7 +32,9 @@ function useBadges(): Partial<Record<ViewId, string>> {
   const junk = totalJunk(useInsights((s) => s.junk));
   const update = useInsights((s) => s.update);
   const skipped = useSettingsStore((s) => s.settings?.skippedVersion);
+  const waiting = useAgentsStore((s) => s.status?.pendingCount ?? 0);
   const badges: Partial<Record<ViewId, string>> = {};
+  if (waiting > 0) badges.agentsPending = waiting > 99 ? '99+' : String(waiting);
   if (unread > 0) badges.notifications = unread > 99 ? '99+' : String(unread);
   if (junk !== null && junk > 100 * 1024 * 1024) badges.cleaner = formatBytes(junk);
   if (update?.available && update.available.version !== skipped) badges.updater = 'New';
@@ -51,6 +55,7 @@ const GROUP_ICON: Record<RouteGroup, typeof Gauge> = {
   see: PanelsTopLeft,
   open: PanelsTopLeft,
   work: PanelsTopLeft,
+  agents: Bot,
   system: Wrench,
 };
 
@@ -133,10 +138,11 @@ const MODES: { mode: AppMode; label: string; short: string; icon: typeof LayoutG
   { mode: 'utility', label: 'Utility', short: 'Utility', icon: LayoutGrid },
   { mode: 'drivers', label: 'Driver Booster', short: 'Booster', icon: Rocket },
   { mode: 'widgets', label: 'Widgets', short: 'Widgets', icon: PanelsTopLeft },
+  { mode: 'agents', label: 'Agents', short: 'Agents', icon: Bot },
 ];
 
 /**
- * Utility / Driver Booster / Widgets switch. Wide: a pill with the labels and
+ * Utility / Driver Booster / Widgets / Agents switch. Wide: a pill with the labels and
  * a gliding thumb. Narrow: stacked icon buttons with the same thumb.
  */
 function ModeSwitch({ expanded }: { expanded: boolean }) {
@@ -239,7 +245,7 @@ function DriverCard({ expanded }: { expanded: boolean }) {
 }
 
 /** Which way a section slides in: from the side of its button. */
-const slideOf = (mode: AppMode) => (mode === 'utility' ? -14 : 14);
+const slideOf = (mode: AppMode) => (MODES.findIndex((item) => item.mode === mode) < (MODES.length - 1) / 2 ? -14 : 14);
 
 /**
  * Floating glass navigation rail. Pinned wide or narrow (Settings >
@@ -316,10 +322,10 @@ export function Sidebar() {
           {mode !== 'widgets' && GROUP_ORDER[mode].map((group) => {
             const routes = ROUTES.filter((route) => route.group === group);
             // Top-level pages (Dashboard) and the narrow rail are flat lists.
-            if (group === 'home' || !expanded) {
+            if (FLAT_GROUPS.has(group) || !expanded) {
               return (
                 <div key={group} className="flex flex-col gap-0.5">
-                  {group !== 'home' && <div className="mx-auto my-2 h-px w-6" style={{ background: 'var(--border)' }} />}
+                  {!FLAT_GROUPS.has(group) && <div className="mx-auto my-2 h-px w-6" style={{ background: 'var(--border)' }} />}
                   {routes.map((route) => (
                     <NavItem key={route.id} route={route} expanded={expanded} active={view === route.id} badge={badges[route.id]} onSelect={() => select(route.id)} />
                   ))}
@@ -377,7 +383,7 @@ export function Sidebar() {
         <div className="mt-2 flex flex-col gap-1.5 border-t border-border pt-2.5">
           <AnimatePresence mode="wait" initial={false}>
             <motion.div key={mode} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
-              {mode === 'drivers' ? <DriverCard expanded={expanded} /> : mode === 'widgets' ? <WidgetsCard expanded={expanded} /> : <HealthCard expanded={expanded} />}
+              {mode === 'drivers' ? <DriverCard expanded={expanded} /> : mode === 'widgets' ? <WidgetsCard expanded={expanded} /> : mode === 'agents' ? <AgentsCard expanded={expanded} /> : <HealthCard expanded={expanded} />}
             </motion.div>
           </AnimatePresence>
           <NavItem route={routeFor('settings')} expanded={expanded} active={view === 'settings'} badge={undefined} onSelect={() => select('settings')} />

@@ -7,7 +7,11 @@ import {
   Stethoscope,
   Bell,
   BellRing,
+  Bot,
   Boxes,
+  CalendarClock,
+  Inbox,
+  MessageSquare,
   CloudSun,
   Cog,
   Copy,
@@ -40,10 +44,13 @@ import type { ViewId } from '../../types/models';
 
 export type NavIcon = ComponentType<{ size?: number; className?: string; strokeWidth?: number; 'aria-hidden'?: boolean }>;
 
-export type RouteGroup = 'home' | 'monitor' | 'storage' | 'clean' | 'optimize' | 'activity' | 'booster' | 'care' | 'desktop' | 'see' | 'open' | 'work' | 'system';
+export type RouteGroup = 'home' | 'monitor' | 'storage' | 'clean' | 'optimize' | 'activity' | 'booster' | 'care' | 'desktop' | 'see' | 'open' | 'work' | 'agents' | 'system';
 
 /** The sections of the app; each has its own sidebar. Settings is shared. */
-export type AppMode = 'utility' | 'drivers' | 'widgets';
+export type AppMode = 'utility' | 'drivers' | 'widgets' | 'agents';
+
+/** Groups whose pages are listed flat, without an expandable parent row. */
+export const FLAT_GROUPS: ReadonlySet<RouteGroup> = new Set<RouteGroup>(['home', 'agents']);
 
 export interface RouteDef {
   id: ViewId;
@@ -78,6 +85,7 @@ export const GROUP_LABEL: Record<RouteGroup, string> = {
   see: 'What you see',
   open: 'What opens',
   work: 'How it works',
+  agents: 'Agents',
   system: 'System',
 };
 
@@ -86,10 +94,11 @@ export const GROUP_ORDER: Record<AppMode, RouteGroup[]> = {
   utility: ['home', 'monitor', 'storage', 'clean', 'optimize', 'activity'],
   drivers: ['booster', 'care'],
   widgets: ['desktop', 'see', 'open', 'work'],
+  agents: ['agents'],
 };
 
 /** Page each mode opens on when you switch to it the first time. */
-export const MODE_HOME: Record<AppMode, ViewId> = { utility: 'dashboard', drivers: 'driverScan', widgets: 'widgets' };
+export const MODE_HOME: Record<AppMode, ViewId> = { utility: 'dashboard', drivers: 'driverScan', widgets: 'widgets', agents: 'agentsPending' };
 
 // Pages are code-split: each loads the first time it is opened.
 const named = <K extends string>(loader: () => Promise<Record<K, ComponentType>>, key: K) =>
@@ -317,6 +326,37 @@ export const ROUTES: RouteDef[] = [
     lead: 'What’s inside.', sub: 'Every widget, tool and shortcut.',
     keywords: 'widgets features list all colour picker color screenshot night light cast task manager batteries shortcuts gallery help',
     page: named(() => import('../widgets/InsidePage'), 'WidgetInsidePage'),
+  },
+  {
+    id: 'agentsPending', mode: 'agents', label: 'Pending', group: 'agents', icon: Inbox,
+    lead: 'Pending.', sub: 'Changes agents asked for, waiting for you.',
+    keywords: 'agents ai approve allow deny plans claude code opencode ollama mcp waiting review',
+    page: named(() => import('../agents/PendingPage'), 'PendingPage'),
+  },
+  {
+    id: 'agentsChat', mode: 'agents', label: 'Chat', group: 'agents', icon: MessageSquare,
+    lead: 'Chat.', sub: 'Ask an agent to look after your PC.',
+    keywords: 'agents ai chat prompt run claude code opencode ollama',
+    soon: 'Start Claude Code, OpenCode or a local Ollama model from here and watch what it does, with approvals inline.',
+    meanwhile: 'agentsSettings',
+  },
+  {
+    id: 'agentsHistory', mode: 'agents', label: 'History', group: 'agents', icon: History,
+    lead: 'Agent history.', sub: 'What agents did, with Undo.',
+    keywords: 'agents ai history undo revert plans done failed journal',
+    page: named(() => import('../agents/HistoryPage'), 'HistoryPage'),
+  },
+  {
+    id: 'agentsTasks', mode: 'agents', label: 'Tasks', group: 'agents', icon: CalendarClock,
+    lead: 'Tasks.', sub: 'Saved agent tasks on a schedule or a folder watch.',
+    keywords: 'agents ai tasks schedule watch folder automation daily weekly',
+    soon: 'Save a task such as “sort Downloads” and let it run on a schedule or when a folder changes; changes still wait for you.',
+  },
+  {
+    id: 'agentsSettings', mode: 'agents', label: 'Agent settings', group: 'agents', icon: Bot,
+    lead: 'Agent settings.', sub: 'Folders, the MCP server and the connection.',
+    keywords: 'agents ai folders roots mcp server port token connect claude code opencode access read write',
+    page: named(() => import('../agents/AgentSettingsPage'), 'AgentSettingsPage'),
   },
   {
     id: 'settings', mode: 'shared', label: 'Settings', group: 'system', icon: Wrench,
