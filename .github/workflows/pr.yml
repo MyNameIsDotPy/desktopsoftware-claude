@@ -1,10 +1,11 @@
 name: PR checks
 
 on:
+  # feat/agent-automation: fork-only, for the Agents work. Drop before upstream.
   pull_request:
-    branches: [main]
+    branches: [main, feat/agent-automation]
   push:
-    branches: [main]
+    branches: [main, feat/agent-automation]
 
 permissions:
   contents: read

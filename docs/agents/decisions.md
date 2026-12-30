@@ -1,0 +1,171 @@
+# Agents: decision records
+
+Each record: context, decision, consequences. Product decisions were made by
+the product owner; technical ones by the tech lead. Change a record only with
+a new one that supersedes it.
+
+## ADR-001 Pure logic in a new crate `core-agents`
+
+**Context.** The app crate is Tauri wiring; domain logic lives in `core-*`
+crates with their own tests.
+**Decision.** Engine, tools, policy, store, runners and MCP glue go in
+`crates/core-agents`. `crates/app/src/agents/` only wires Tauri, IPC, the HTTP
+listener, the helper and background triggers.
+**Consequences.** Most code is tested without a window. `core-agents` depends
+on `core-files`, `core-cleaner`, `core-process`, `core-system`,
+`core-debloat`, `core-model`, never on `tauri`.
+
+## ADR-002 MCP over Streamable HTTP on 127.0.0.1, with `rmcp`
+
+**Context.** Claude Code and OpenCode accept MCP servers as HTTP endpoints
+with headers. The workspace has no HTTP server; Tauri already brings tokio.
+**Decision.** Use `rmcp` (the official Rust MCP SDK) with its Streamable HTTP
+server on axum, bound to `127.0.0.1` only. Default port 47615, configurable;
+if taken, the next free port, and connected client configs are rewritten.
+Every request needs `Authorization: Bearer <token>`. A request that carries an
+`Origin` header is refused unless it is `http://127.0.0.1:<port>` or
+`http://localhost:<port>` (browsers), and the `Host` must be
+`127.0.0.1:<port>` or `localhost:<port>` (DNS rebinding).
+**Consequences.** New dependencies `rmcp`, `axum`, `tokio` (the version Tauri
+uses). If `rmcp`'s server does not fit, the fallback is JSON-RPC by hand on
+axum, behind the same `core_agents::mcp` interface (decided in T1.9).
+
+## ADR-003 Three tiers and one path for every tool call
+
+**Decision.** `Read` runs at once. `Change` builds a plan that needs approval
+and is undoable where the operation allows. `Command` (shell and running
+project scripts) always needs approval and is never undoable. A tool also
+declares `needs_admin` and `network`. Every call: policy -> plan -> approval
+-> execute -> journal -> audit, whatever the source.
+**Consequences.** No tool may change anything outside `execute` of an
+approved plan. Reviewers reject any PR where a `Change` or `Command` tool
+touches the system in its planning code.
+
+## ADR-004 The plan the user approved is the plan that runs
+
+**Decision.** A plan is immutable once stored; approval refers to its id and
+content hash. Before each step the executor re-checks the path policy and the
+fingerprint (exists, size, mtime) taken at planning time. A mismatch stops
+the plan with "changed since you approved it". Plans expire after 24 h in
+Pending.
+**Consequences.** No partial surprises; the agent may re-plan.
+
+## ADR-005 Waiting for approval: block with progress, else queue
+
+**Decision.** Interactive: the tool call waits up to `approvalWaitMinutes`
+(default 10) and sends MCP progress notifications every 15 s. Runs started by
+the app set the client's tool timeout above that (Claude Code:
+`MCP_TOOL_TIMEOUT`). On timeout the plan stays Pending and the call returns
+"waiting for the user; plan <id> is in Pending; call `plan_status`". Background
+runs never wait: the call returns "queued" at once.
+
+## ADR-006 Runners started by the app use the app's tools only
+
+**Context.** Product decision: built-in shell/edit tools would bypass
+approvals, undo and audit.
+**Decision.** Claude Code: `--strict-mcp-config`, an inline `--mcp-config`
+with only `utility`, `--allowedTools mcp__utility__*`, `--disallowedTools`
+for every built-in, `--permission-mode dontAsk`. OpenCode: a generated agent
+whose permissions deny `*` and allow only the `utility` MCP tools (verified by
+spike T2.1 against OpenCode 2.4). Ollama: only the registry's tools exist.
+**Consequences.** A unit test per runner asserts the exact argument list. A
+runner whose CLI changes its flags fails closed: if the lock-down cannot be
+verified (`--help` probe), the runner is unavailable with a readable reason.
+
+## ADR-007 Administrator actions run in a one-time elevated helper
+
+**Context.** Product decision; restarting the app would kill running agents.
+**Decision.** The app's own exe with `--agent-elevated <pipe> <nonce>`,
+started with `runas`. The plan travels over a named pipe whose DACL allows
+only the current user, checked by the helper together with the nonce and the
+parent's process id and image path. The helper accepts only the typed
+elevated step kinds (services, startup HKLM, admin cleaner targets, debloat
+items with admin privilege, restore point); it never runs shell commands. It
+re-validates, executes, streams results, writes the journal through the app
+and exits. One UAC prompt per approved plan.
+**Consequences.** `run_command` never runs elevated. `docs/permissions.md`
+L1 ("runs in an elevated helper that re-validates the request") matches.
+
+## ADR-008 Path policy builds on `core_cleaner::paths`
+
+**Decision.** `PathPolicy` uses `normalize`, `is_within` (case-insensitive,
+component-wise), `has_reparse_point` from `core_cleaner::paths` (made `pub`
+where needed), plus `core_files::analyze::is_system_dir`. Roots are resolved
+with the Known Folder API (`SHGetKnownFolderPath`), so OneDrive-redirected
+Desktop/Documents work. Always denied, even inside a root: `AppData`, `.ssh`,
+`.gnupg`, `.aws`, `.azure`, `.kube`, `.claude`, `.codex`, `.config/opencode`,
+`.t3`, browser profile folders, the app's own data folder, `*.kdbx`,
+`.env*` files (read denied), Windows and Program Files.
+Default roots: Downloads, Desktop, Documents (ReadWrite). The user adds
+others, each Read or ReadWrite.
+
+## ADR-009 Undo journal, manifest first
+
+**Decision.** Each executed step writes its journal record (what, from, to,
+fingerprint after) **before** the operation, marked `started`, then `done`.
+File moves go to a free name, never overwrite; deletes go to the Recycle Bin
+(`core_files::delete_to_recycle_bin`); cleaner work goes to the existing
+quarantine; registry/service/startup changes reuse their existing backups
+(`DebloatBackups`, `service-backups.json`, `RemovedEntry`). Undo checks the
+item is still as the step left it and refuses otherwise.
+**Consequences.** History can undo a whole plan or one step. A crash between
+`started` and `done` is shown as "unsure, check" with the paths.
+
+## ADR-010 Storage in SQLite with `user_version` migrations
+
+**Decision.** `AgentStore` in `core-agents`, `rusqlite` (same version as
+`core-storage`, bundled), WAL, `busy_timeout` 5000, schema versions through
+`PRAGMA user_version`. Daily purge of runs, messages and finished plans older
+than 30 days; saved tasks stay until deleted; journal entries stay while undo
+is possible (30 days).
+
+## ADR-011 Audit records name the actor
+
+**Decision.** `AuditService::record` gets an `actor` argument (existing calls
+pass `"user"`). Agents use `agent:<runner>:<run-id>` and, for external MCP
+clients, `mcp:<client-name>`. Operations are named `agents.<tool>`, phase
+`end`, risk from the tier (Read low, Change medium, Command/admin high).
+
+## ADR-012 Runner processes: pipes, no console, never elevated
+
+**Decision.** Runners start with `CREATE_NO_WINDOW` and piped stdin/stdout/
+stderr. When the app itself is elevated, they start de-elevated as children of
+Explorer: `core_system::user_process` is extended to pass pipe handles (spike
+in T2.2). If that cannot be done safely, runners are unavailable while the app
+is elevated, with a message saying why.
+
+## ADR-013 Background triggers only while the app runs
+
+**Decision.** Scheduler and folder watcher live in the app process (window or
+tray). Schedules: daily/weekly at a time, or every N hours. Missed runs run
+once at the next start. Folder watch with `ReadDirectoryChangesW` (the
+`notify` crate), 30 s debounce, ignoring changes the journal says the agents
+made themselves (no loops). One background run at a time per task.
+
+## ADR-014 Widget bar talks to the app by command line only
+
+**Decision.** `vendor/smooth` (GPL-3.0) gets a button/prompt box that starts
+`windows-all-in-one-utility.exe --agent-prompt "<text>"` through its existing
+program-start path. The app's single-instance handler forwards the argument to
+the running app, which opens a quick-run window. Every change in
+`vendor/smooth/CHANGES.txt`; no code is shared.
+
+## ADR-015 Ollama loop
+
+**Decision.** `reqwest` (async, rustls) to `http://127.0.0.1:11434/api/chat`
+with `tools`, `stream: true`. The model list comes from `/api/tags`; only
+models whose `/api/show` capabilities include `tools` can be picked. Limits:
+max 30 tool steps per run, context trimming by dropping the oldest tool
+outputs first, tool output capped at 16 KB per call. Address configurable,
+loopback only by default.
+
+## ADR-016 Network use by tools
+
+**Decision.** Only `projects_outdated` goes online, for read-only version
+lookups (`npm outdated --json`, crates.io index API). It is marked `network`
+and listed in the approval/audit detail. No tool downloads or installs
+without a `Command`/`Change` approval.
+
+## ADR-017 Codex is out of scope
+
+Product decision. The `Runner` trait keeps it possible later.
