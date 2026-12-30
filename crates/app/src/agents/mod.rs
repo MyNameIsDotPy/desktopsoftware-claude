@@ -136,9 +136,10 @@ pub fn registry(store: Arc<AgentStore>) -> Result<ToolRegistry, String> {
 
 /// The folders the agents' policy always denies besides the standard list:
 /// the app's data folder and its log folder. The elevated helper uses the
-/// same list.
+/// same list, so nothing here creates a folder (the app creates its log
+/// folder at its own start).
 pub fn extra_denied(data: &Path) -> Vec<PathBuf> {
-    vec![data.to_path_buf(), crate::logging::log_directory()]
+    vec![data.to_path_buf(), crate::logging::log_directory_path()]
 }
 
 /// The app's main window as a raw `HWND`, the owner of the elevated
