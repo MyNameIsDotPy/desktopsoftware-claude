@@ -24,7 +24,12 @@
 //! Everything here is synchronous: the app calls it from a blocking thread.
 
 pub mod guard;
+pub mod launch;
 pub mod ollama;
+pub mod opencode;
+#[cfg(test)]
+mod opencode_tests;
+pub mod probe;
 pub mod process;
 pub mod record;
 #[cfg(test)]
@@ -42,6 +47,9 @@ use crate::policy::PathPolicy;
 use crate::tool::RunnerKind;
 
 pub use guard::RunGuard;
+pub use launch::Launch;
+pub use opencode::OpenCodeRunner;
+pub use probe::ProbeRunner;
 pub use process::{LineParser, ProcessHandle, ProcessRunner, ProcessSpec, Timeouts};
 pub use record::{RunRecorder, drain_into_store};
 

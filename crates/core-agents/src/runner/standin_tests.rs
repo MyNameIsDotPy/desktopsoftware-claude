@@ -28,12 +28,12 @@ use crate::tool::RunnerKind;
 
 // ------------------------------------------------------------------ helpers
 
-struct TempRoot {
-    path: PathBuf,
+pub(super) struct TempRoot {
+    pub(super) path: PathBuf,
 }
 
 impl TempRoot {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let path = std::env::temp_dir().join(format!(
             "core-agents-runner-{name}-{}",
             uuid::Uuid::new_v4().simple()
@@ -44,7 +44,7 @@ impl TempRoot {
         Self { path }
     }
 
-    fn join(&self, rest: &str) -> PathBuf {
+    pub(super) fn join(&self, rest: &str) -> PathBuf {
         self.path.join(rest)
     }
 }
@@ -55,7 +55,7 @@ impl Drop for TempRoot {
     }
 }
 
-fn policy(root: &TempRoot) -> PathPolicy {
+pub(super) fn policy(root: &TempRoot) -> PathPolicy {
     PathPolicy::for_tests(vec![Root {
         path: root.path.clone(),
         access: Access::Read,
@@ -66,7 +66,7 @@ fn policy(root: &TempRoot) -> PathPolicy {
 /// `target/<profile>/core-agents-standin.exe`: in a folder above this test
 /// program (`deps/` or the build folder), else in the workspace's
 /// `target/debug`.
-fn standin() -> PathBuf {
+pub(super) fn standin() -> PathBuf {
     const NAME: &str = "core-agents-standin.exe";
     let exe = std::env::current_exe().unwrap();
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join(r"..\..\target\debug");
@@ -83,7 +83,7 @@ fn standin() -> PathBuf {
         })
 }
 
-fn fixture(name: &str) -> PathBuf {
+pub(super) fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join(r"tests\standins\fixtures")
         .join(name)
@@ -144,17 +144,18 @@ fn spec(cwd: &Path, fixture_path: &Path, extra: &[(&str, &str)]) -> ProcessSpec 
         timeouts: Timeouts {
             overall: Duration::from_secs(60),
             idle: Duration::from_secs(30),
+            after_finish: None,
         },
         secrets: Vec::new(),
     }
 }
 
-fn all_events(handle: &mut dyn RunHandle) -> Vec<RunEvent> {
+pub(super) fn all_events(handle: &mut dyn RunHandle) -> Vec<RunEvent> {
     std::iter::from_fn(|| handle.events()).collect()
 }
 
 /// Whether process `pid` ends within `timeout`.
-fn gone_within(pid: u32, timeout: Duration) -> bool {
+pub(super) fn gone_within(pid: u32, timeout: Duration) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
     use windows_sys::Win32::System::Threading::{
         OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
@@ -231,7 +232,7 @@ fn events_are_parsed_and_the_run_completes() {
 }
 
 /// Reads the stand-in's dump into (kind, value) pairs.
-fn read_dump(path: &Path) -> Vec<(String, String)> {
+pub(super) fn read_dump(path: &Path) -> Vec<(String, String)> {
     std::fs::read_to_string(path)
         .unwrap()
         .lines()
@@ -376,6 +377,7 @@ fn a_quiet_run_stops_at_the_idle_limit() {
     spec.timeouts = Timeouts {
         overall: Duration::from_secs(60),
         idle: Duration::from_millis(600),
+        after_finish: None,
     };
     let started = Instant::now();
     let mut handle = runner().start(&policy(&root), spec).unwrap();
@@ -397,6 +399,7 @@ fn a_chatty_run_stops_at_the_overall_limit() {
     spec.timeouts = Timeouts {
         overall: Duration::from_millis(1200),
         idle: Duration::from_millis(800),
+        after_finish: None,
     };
     let started = Instant::now();
     let mut handle = runner().start(&policy(&root), spec).unwrap();
