@@ -18,13 +18,23 @@
 //!   ProgramData...);
 //! - it is not on the always-denied list ([`DeniedList`]), even inside a
 //!   root;
-//! - no folder from the root down to the path is a reparse point
-//!   (symlink, junction, mount point);
+//! - nothing from the root down to the path is a link (symlink, junction,
+//!   mount point or any other reparse point), checked by reparse *tag*:
+//!   cloud placeholders (OneDrive, the `IO_REPARSE_TAG_CLOUD*` family) are
+//!   ordinary files and folders;
 //! - for writes: the root is [`Access::ReadWrite`] and the path is not the
 //!   root itself.
 //!
-//! The checks build on `core_cleaner::paths` (`normalize`, `is_within`,
-//! `has_reparse_point`) and `core_files::analyze::is_system_dir`.
+//! Roots are checked when added or loaded: an existing folder, not the
+//! root of the Windows drive, not a link and not reached through one (its
+//! final path must be its own path).
+//!
+//! Cloud files are allowed but never downloaded: a tool that reads file
+//! content calls [`content_is_local`] first and skips files whose content
+//! is online only. No check here opens a file for reading.
+//!
+//! The checks build on `core_cleaner::paths` (`normalize`, `is_within`)
+//! and `core_files::analyze::is_system_dir`.
 
 mod denied;
 mod win;
@@ -35,6 +45,7 @@ use serde::{Deserialize, Serialize};
 
 pub use denied::DeniedList;
 use denied::Use;
+use win::{Attributes, System};
 
 /// What agents may do inside a root.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -218,10 +229,10 @@ fn syntax_check(path: &Path) -> Result<PathBuf, PolicyError> {
 /// Refuses 8.3 short names: the existing part of `path` must already be
 /// in its long form, and a part that does not exist yet may not contain
 /// `~` (it could not be checked).
-fn check_short_names(path: &Path) -> Result<(), PolicyError> {
+fn check_short_names(path: &Path, fs: &dyn Attributes) -> Result<(), PolicyError> {
     let existing = path
         .ancestors()
-        .find(|ancestor| std::fs::symlink_metadata(ancestor).is_ok());
+        .find(|ancestor| fs.info(ancestor).is_ok_and(|info| info.is_some()));
     let existing_len = match existing {
         Some(ancestor) => {
             let given = normal_components(ancestor);
@@ -258,18 +269,78 @@ fn check_system(path: &Path) -> Result<(), PolicyError> {
     Ok(())
 }
 
-fn is_reparse_point(path: &Path) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        std::fs::symlink_metadata(path)
-            .is_ok_and(|meta| meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+/// Refuses a path if the root or any existing folder or file below it, down
+/// to `path`, is a link (symlink, junction, mount point, any reparse point
+/// other than a cloud placeholder). Parts that do not exist yet end the
+/// walk. A part whose attributes cannot be read is refused.
+fn check_links(root: &Path, path: &Path, fs: &dyn Attributes) -> Result<(), PolicyError> {
+    let refuse = || invalid(path, "it goes through a link or junction");
+    let mut current = root.to_path_buf();
+    let below: Vec<Component> = path
+        .components()
+        .filter(|c| matches!(c, Component::Normal(_)))
+        .skip(normal_components(root).len())
+        .collect();
+    let mut parts = below.into_iter();
+    loop {
+        match fs.info(&current) {
+            Ok(None) => return Ok(()),
+            Ok(Some(info)) if info.is_link() => return Err(refuse()),
+            Ok(Some(_)) => {}
+            Err(_) => return Err(invalid(path, "its attributes could not be read")),
+        }
+        match parts.next() {
+            Some(part) => current.push(part),
+            None => return Ok(()),
+        }
     }
-    #[cfg(not(windows))]
-    {
-        std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+}
+
+/// The lower-case drive prefix of a path (`c:`).
+fn drive_of(path: &Path) -> Option<String> {
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) => {
+            Some(prefix.as_os_str().to_string_lossy().to_lowercase())
+        }
+        _ => None,
     }
+}
+
+/// Whether `path` is the root of the system drive. When the system drive
+/// is unknown, every drive root counts (fail closed).
+fn is_system_drive_root(path: &Path, system_drive: Option<&str>) -> bool {
+    if !normal_components(path).is_empty() {
+        return false;
+    }
+    match system_drive {
+        Some(drive) => drive_of(path).as_deref() == Some(drive),
+        None => true,
+    }
+}
+
+/// Refuses a root reached through a link: its final path (every link on
+/// the way followed) must be the root's own path.
+fn check_final_path(path: &Path) -> Result<(), PolicyError> {
+    let Some(resolved) = win::final_path(path) else {
+        return Err(invalid(path, "its real location could not be found"));
+    };
+    let text = resolved.to_string_lossy();
+    if text.starts_with(r"\\?\UNC\") {
+        return Err(invalid(path, "it is on a network share"));
+    }
+    let resolved = PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text));
+    if drive_of(&resolved) != drive_of(path)
+        || normal_components(&resolved) != normal_components(path)
+    {
+        return Err(invalid(
+            path,
+            &format!(
+                "a folder above it is a link or junction (it really is {})",
+                resolved.display()
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// Checks a root and returns it normalised, in its long form.
@@ -277,8 +348,15 @@ fn validate_root(
     root: &Root,
     denied: &DeniedList,
     check_denied: bool,
+    fs: &dyn Attributes,
 ) -> Result<Root, PolicyError> {
     let path = syntax_check(&root.path)?;
+    if is_system_drive_root(&path, win::system_drive().as_deref()) {
+        return Err(PolicyError::Denied {
+            path,
+            reason: "it is the root of the Windows drive".to_string(),
+        });
+    }
     check_system(&path)?;
     let usage = match root.access {
         Access::Read => Use::Read,
@@ -287,20 +365,44 @@ fn validate_root(
     if check_denied && let Some(reason) = denied.reason(&path, 0, usage) {
         return Err(PolicyError::Denied { path, reason });
     }
-    match std::fs::symlink_metadata(&path) {
-        Ok(meta) if meta.is_dir() => {}
-        Ok(_) => return Err(invalid(&path, "it is not a folder")),
-        Err(_) => return Err(invalid(&path, "the folder does not exist")),
-    }
-    if is_reparse_point(&path) {
-        return Err(invalid(&path, "it is a link or junction"));
+    match fs.info(&path) {
+        Ok(Some(info)) if info.is_link() => {
+            return Err(invalid(&path, "it is a link or junction"));
+        }
+        Ok(Some(info)) if info.is_dir() => {}
+        Ok(Some(_)) => return Err(invalid(&path, "it is not a folder")),
+        Ok(None) => return Err(invalid(&path, "the folder does not exist")),
+        Err(_) => return Err(invalid(&path, "its attributes could not be read")),
     }
     let long = win::long_path(&path).ok_or_else(|| invalid(&path, "it could not be resolved"))?;
     let path = syntax_check(&long)?;
+    check_final_path(&path)?;
     Ok(Root {
         path,
         access: root.access,
     })
+}
+
+/// Whether the content of `path` is on this PC, so it can be read without
+/// a download. False for cloud placeholders that are not downloaded
+/// (OneDrive "online-only" files: `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`,
+/// `RECALL_ON_OPEN`) and for offline files.
+///
+/// **Tools that read file content must call this and skip the file with a
+/// reason when it returns false** (product decision: allow cloud files,
+/// never download). The check reads attributes only, from the directory
+/// entry; it never opens the file, so it never starts a download. Call it
+/// on a path that already passed [`PathPolicy::check_read`].
+pub fn content_is_local(path: &Path) -> Result<bool, PolicyError> {
+    content_is_local_with(path, &System)
+}
+
+fn content_is_local_with(path: &Path, fs: &dyn Attributes) -> Result<bool, PolicyError> {
+    match fs.info(path) {
+        Ok(Some(info)) => Ok(info.content_is_local()),
+        Ok(None) => Err(invalid(path, "it does not exist")),
+        Err(_) => Err(invalid(path, "its attributes could not be read")),
+    }
 }
 
 /// The allowed folders and the checks every path argument goes through.
@@ -374,17 +476,24 @@ impl PathPolicy {
         extra_denied: Vec<PathBuf>,
     ) -> Result<(Self, Vec<SkippedRoot>), PolicyError> {
         let mut policy = Self::new(Vec::new(), extra_denied)?;
+        let skipped = policy.add_roots_skipping(settings.roots);
+        Ok((policy, skipped))
+    }
+
+    /// Adds each root that passes [`add_root`](Self::add_root) and reports
+    /// the others.
+    fn add_roots_skipping(&mut self, roots: Vec<Root>) -> Vec<SkippedRoot> {
         let mut skipped = Vec::new();
-        for root in settings.roots {
+        for root in roots {
             let name = root.path.display().to_string();
-            if let Err(err) = policy.add_root(root) {
+            if let Err(err) = self.add_root(root) {
                 skipped.push(SkippedRoot {
                     name,
                     reason: err.to_string(),
                 });
             }
         }
-        Ok((policy, skipped))
+        skipped
     }
 
     /// The stored form: the roots.
@@ -420,10 +529,16 @@ impl PathPolicy {
     }
 
     /// Adds a root. It must be an existing folder given as an absolute
-    /// local drive path, not a link, not a system folder, not on the
-    /// denied list, and not inside or around another root.
+    /// local drive path, not the root of the Windows drive, not a link and
+    /// not reached through one (its final path must be its own), not a
+    /// system folder, not on the denied list, and not inside or around
+    /// another root. Cloud placeholder folders (OneDrive) count as folders.
     pub fn add_root(&mut self, root: Root) -> Result<(), PolicyError> {
-        let root = validate_root(&root, &self.denied, self.check_root_denied)?;
+        self.add_root_with(root, &System)
+    }
+
+    fn add_root_with(&mut self, root: Root, fs: &dyn Attributes) -> Result<(), PolicyError> {
+        let root = validate_root(&root, &self.denied, self.check_root_denied, fs)?;
         if let Some(other) = self.roots.iter().find(|other| {
             core_cleaner::paths::is_within(&root.path, &other.path)
                 || core_cleaner::paths::is_within(&other.path, &root.path)
@@ -465,13 +580,13 @@ impl PathPolicy {
             path: self.roots[index].path.clone(),
             access,
         };
-        self.roots[index] = validate_root(&root, &self.denied, self.check_root_denied)?;
+        self.roots[index] = validate_root(&root, &self.denied, self.check_root_denied, &System)?;
         Ok(())
     }
 
-    fn check(&self, path: &Path, usage: Use) -> Result<PathBuf, PolicyError> {
+    fn check(&self, path: &Path, usage: Use, fs: &dyn Attributes) -> Result<PathBuf, PolicyError> {
         let normalized = syntax_check(path)?;
-        check_short_names(&normalized)?;
+        check_short_names(&normalized, fs)?;
         let root = self
             .roots
             .iter()
@@ -496,11 +611,7 @@ impl PathPolicy {
                 reason,
             });
         }
-        if is_reparse_point(&root.path)
-            || core_cleaner::paths::has_reparse_point(&root.path, &resolved)
-        {
-            return Err(invalid(&resolved, "it goes through a link or junction"));
-        }
+        check_links(&root.path, &resolved, fs)?;
         if usage == Use::Write {
             if root.access != Access::ReadWrite {
                 return Err(PolicyError::ReadOnly { path: resolved });
@@ -515,7 +626,7 @@ impl PathPolicy {
     /// Checks that agents may read `path` and returns the normalised path
     /// the tool must use instead of the argument.
     pub fn check_read(&self, path: &Path) -> Result<PathBuf, PolicyError> {
-        self.check(path, Use::Read)
+        self.check(path, Use::Read, &System)
     }
 
     /// Checks that agents may change `path`: everything
@@ -524,7 +635,7 @@ impl PathPolicy {
     /// git repository's internals. The path need not exist yet. Returns the
     /// normalised path the tool must use.
     pub fn check_write(&self, path: &Path) -> Result<PathBuf, PolicyError> {
-        self.check(path, Use::Write)
+        self.check(path, Use::Write, &System)
     }
 }
 

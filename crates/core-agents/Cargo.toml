@@ -24,9 +24,11 @@ thiserror.workspace = true
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
-# Known Folder paths and long/short name expansion for the path policy.
+# Known Folder paths, long/short names, attributes and final paths for the
+# path policy (Win32_Security only for CreateFileW's signature).
 windows = { version = "0.62", features = [
     "Win32_Foundation",
+    "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_UI_Shell",

@@ -32,6 +32,8 @@ const DENIED_DIRS: &[(&str, &str)] = &[
     (".codex", "it holds AI tool settings and credentials"),
     (".t3", "it holds AI tool settings and credentials"),
     ("user data", "it holds browser profiles"),
+    ("system volume information", "it is a Windows system folder"),
+    ("$recycle.bin", "it is the Recycle Bin"),
 ];
 
 /// Folders denied as a sequence of components (`.config\opencode`).
@@ -161,6 +163,9 @@ mod tests {
             r"C:\root\.codex",
             r"C:\root\.config\OpenCode\x.json",
             r"C:\root\.t3",
+            r"C:\root\System Volume Information\x",
+            r"C:\root\$RECYCLE.BIN\S-1-5-21\x",
+            r"C:\root\$Recycle.Bin",
             r"C:\root\Google\Chrome\User Data\Default",
             r"C:\root\Mozilla\Firefox\Profiles\abc",
             r"C:\root\vault.KDBX",

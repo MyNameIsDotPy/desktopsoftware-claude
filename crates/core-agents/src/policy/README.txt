@@ -11,5 +11,8 @@ The path policy (ADR-008): which folders agents may read and change.
              (.ssh, AppData, browser profiles, .env, *.kdbx, ...), git
              internals for writes, and the app's own data folder
   win.rs     Windows calls: Known Folder paths (Downloads, Desktop,
-             Documents) and long/short name expansion
+             Documents), long/short name expansion, attributes with the
+             reparse tag (cloud placeholders are not links), final paths
+             of roots; none of them reads file content or starts a
+             OneDrive download
   tests.rs   refusal tests, only in temp folders they create

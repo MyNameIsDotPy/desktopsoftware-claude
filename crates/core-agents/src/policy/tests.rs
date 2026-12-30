@@ -343,14 +343,16 @@ fn write_to_the_root_itself_is_refused() {
 
 #[test]
 fn system_folders_are_refused() {
-    // A drive root as a Read root: the checks below it must still refuse
+    // A drive root as a Read root (set directly: the system drive root is
+    // refused as a root, see below), so the checks below it must refuse
     // the Windows folders. Nothing is read or written there.
-    let drive = PathBuf::from(r"C:\");
-    let p = PathPolicy::for_tests(vec![Root {
-        path: drive,
-        access: Access::Read,
-    }])
-    .unwrap();
+    let p = PathPolicy {
+        roots: vec![Root {
+            path: PathBuf::from(r"C:\"),
+            access: Access::Read,
+        }],
+        ..PathPolicy::default()
+    };
     for path in [
         r"C:\Windows\System32\drivers\etc\hosts",
         r"C:\windows",
@@ -462,4 +464,171 @@ fn defaults_never_panic() {
     let (p, skipped) = PathPolicy::with_defaults(Vec::new()).unwrap();
     assert_eq!(p.roots().len() + skipped.len(), 3);
     assert!(p.roots().iter().all(|r| r.access == Access::ReadWrite));
+}
+
+/// Real attributes, except for the paths given fake ones (cloud
+/// placeholders cannot be made in a test).
+struct FakeAttributes(Vec<(PathBuf, win::FileInfo)>);
+
+impl Attributes for FakeAttributes {
+    fn info(&self, path: &Path) -> std::io::Result<Option<win::FileInfo>> {
+        match self.0.iter().find(|(fake, _)| {
+            core_cleaner::paths::is_within(path, fake) && core_cleaner::paths::is_within(fake, path)
+        }) {
+            Some((_, info)) => Ok(Some(*info)),
+            None => System.info(path),
+        }
+    }
+}
+
+const TAG_CLOUD_ONEDRIVE: u32 = 0x9000_601A;
+const TAG_SYMLINK: u32 = 0xA000_000C;
+const TAG_MOUNT_POINT: u32 = 0xA000_0003;
+
+fn reparse(tag: u32, dir: bool, extra: u32) -> win::FileInfo {
+    win::FileInfo {
+        attributes: win::ATTR_REPARSE_POINT | extra | if dir { win::ATTR_DIRECTORY } else { 0x20 },
+        reparse_tag: tag,
+    }
+}
+
+#[test]
+fn cloud_placeholders_are_not_links() {
+    let root = TempRoot::new("cloud");
+    std::fs::create_dir_all(root.join("Cloud Folder")).unwrap();
+    std::fs::write(root.join(r"Cloud Folder\report.docx"), b"x").unwrap();
+    let p = policy(&root, Access::ReadWrite);
+    let fake = FakeAttributes(vec![
+        (
+            root.join("Cloud Folder"),
+            reparse(TAG_CLOUD_ONEDRIVE, true, 0),
+        ),
+        (
+            root.join(r"Cloud Folder\report.docx"),
+            reparse(TAG_CLOUD_ONEDRIVE, false, win::ATTR_RECALL_ON_DATA_ACCESS),
+        ),
+    ]);
+    let file = root.join(r"Cloud Folder\report.docx");
+    assert!(p.check(&file, Use::Read, &fake).is_ok());
+    assert!(p.check(&file, Use::Write, &fake).is_ok());
+    // A cloud folder is a valid root too.
+    let mut q = PathPolicy::for_tests(Vec::new()).unwrap();
+    q.add_root_with(
+        Root {
+            path: root.join("Cloud Folder"),
+            access: Access::Read,
+        },
+        &fake,
+    )
+    .unwrap();
+}
+
+#[test]
+fn other_reparse_tags_stay_links() {
+    let root = TempRoot::new("tags");
+    std::fs::create_dir_all(root.join("dir")).unwrap();
+    let p = policy(&root, Access::ReadWrite);
+    for tag in [TAG_SYMLINK, TAG_MOUNT_POINT, 0x8000_001B, 0x9000_001B] {
+        let fake = FakeAttributes(vec![(root.join("dir"), reparse(tag, true, 0))]);
+        assert!(
+            is_invalid(p.check(&root.join(r"dir\x.txt"), Use::Read, &fake)),
+            "{tag:#x}"
+        );
+        let mut q = PathPolicy::for_tests(Vec::new()).unwrap();
+        let added = q.add_root_with(
+            Root {
+                path: root.join("dir"),
+                access: Access::Read,
+            },
+            &fake,
+        );
+        assert!(
+            matches!(added, Err(PolicyError::Invalid { .. })),
+            "{tag:#x}"
+        );
+    }
+}
+
+#[test]
+fn content_is_local_reads_attributes_only() {
+    let root = TempRoot::new("local");
+    let file = root.join("a.txt");
+    std::fs::write(&file, b"x").unwrap();
+    assert_eq!(content_is_local(&file), Ok(true));
+    assert!(content_is_local(&root.join("missing.txt")).is_err());
+    for (extra, local) in [
+        (0, true),
+        (win::ATTR_RECALL_ON_DATA_ACCESS, false),
+        (win::ATTR_RECALL_ON_OPEN, false),
+        (win::ATTR_OFFLINE, false),
+    ] {
+        let fake = FakeAttributes(vec![(
+            file.clone(),
+            reparse(TAG_CLOUD_ONEDRIVE, false, extra),
+        )]);
+        assert_eq!(content_is_local_with(&file, &fake), Ok(local), "{extra:#x}");
+    }
+}
+
+#[test]
+fn system_drive_root_is_refused_as_a_root() {
+    assert!(is_system_drive_root(Path::new(r"C:\"), Some("c:")));
+    assert!(is_system_drive_root(Path::new(r"c:\"), Some("c:")));
+    assert!(!is_system_drive_root(Path::new(r"D:\"), Some("c:")));
+    assert!(!is_system_drive_root(Path::new(r"C:\data"), Some("c:")));
+    // Unknown system drive: every drive root is refused.
+    assert!(is_system_drive_root(Path::new(r"D:\"), None));
+    let drive = win::system_drive().expect("SystemRoot is set on Windows");
+    let added = PathPolicy::for_tests(vec![Root {
+        path: PathBuf::from(format!("{}\\", drive.to_uppercase())),
+        access: Access::Read,
+    }]);
+    assert!(
+        matches!(added, Err(PolicyError::Denied { .. })),
+        "{added:?}"
+    );
+}
+
+#[test]
+fn root_below_a_junction_is_refused() {
+    let mut base = TempRoot::new("ancestor");
+    std::fs::create_dir_all(base.join(r"real\sub")).unwrap();
+    let link = base.join("link");
+    let out = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&link)
+        .arg(base.join("real"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "mklink /J failed: {out:?}");
+    base.links.push(link.clone());
+    // The real folder is fine; the same folder reached through the
+    // junction is not, both when added and when loaded from settings.
+    assert!(
+        PathPolicy::for_tests(vec![Root {
+            path: base.join(r"real\sub"),
+            access: Access::Read,
+        }])
+        .is_ok()
+    );
+    let through = Root {
+        path: link.join("sub"),
+        access: Access::Read,
+    };
+    let added = PathPolicy::for_tests(vec![through.clone()]);
+    match added {
+        Err(PolicyError::Invalid { reason, .. }) => {
+            assert!(reason.contains("link or junction"), "{reason}");
+        }
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    let mut p = PathPolicy::for_tests(Vec::new()).unwrap();
+    let skipped = p.add_roots_skipping(vec![through]);
+    assert!(p.roots().is_empty());
+    assert_eq!(skipped.len(), 1);
+    assert!(
+        skipped[0].reason.contains("link or junction"),
+        "{:?}",
+        skipped[0]
+    );
 }
