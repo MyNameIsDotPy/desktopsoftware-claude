@@ -67,6 +67,22 @@ A Change tool that finds nothing to change returns a normal Read-style result
 ("Nothing to sort in Downloads") instead of an error. Planning never changes
 anything, so this doesn't open a way around approval.
 
+## ADR-005b `run_command` as built (T1.8)
+
+- **How the text reaches PowerShell.** Windows PowerShell 5.1 mangles
+  multi-line and non-ASCII text on stdin. So the approved text travels as one
+  ASCII line: printable characters stay in quoted strings and every other
+  character becomes `[char]N`. That line rebuilds the text exactly and runs it
+  with `[ScriptBlock]::Create`. This isn't hiding anything, since the user
+  approves the plain text and no `-EncodedCommand` is used. A test proves the
+  rebuilt text matches the original.
+- **Exit code.** It is the script's own exit code, or 1 on a terminating
+  error. A `Write-Error` leaves it alone, and the agent sees stderr.
+- **Leftover processes.** Anything the command leaves running is killed when
+  PowerShell exits (Job Object), so nothing outlives the approved command.
+- **Folder-move scan limit.** Raised from 10,000 to 100,000 entries, with
+  cancellation honoured (issue #52). Above the limit the move is refused.
+
 ## ADR-005 Waiting for approval: block with progress, else queue
 
 **Decision.** Interactive: the tool call waits up to `approvalWaitMinutes`
