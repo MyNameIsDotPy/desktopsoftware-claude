@@ -13,6 +13,7 @@ import { StatusDot } from '../ui/Display';
 import { GlassCard } from '../ui/GlassCard';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { Switch } from '../ui/Switch';
+import { ConnectionsCard } from './ConnectionsCard';
 import { looksLikeFolder } from './words';
 
 const ACCESS: { value: AgentRootAccess; label: string }[] = [
@@ -294,6 +295,7 @@ export function AgentSettingsPage() {
       <Folders />
       <Server />
       <Connection />
+      <ConnectionsCard />
     </div>
   );
 }

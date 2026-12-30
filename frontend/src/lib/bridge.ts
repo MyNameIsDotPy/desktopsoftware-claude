@@ -292,6 +292,10 @@ async function mockInvoke<T>(command: string, args?: Record<string, unknown>): P
         const { mockWallpaper, mockWidgets } = await import('./widgetMocks');
         return (await (command === 'window_wallpaper' ? mockWallpaper() : mockWidgets(command, args))) as T;
       }
+      if (command === 'agents_clients' || command === 'agents_connect' || command === 'agents_disconnect') {
+        const { mockAgentClients } = await import('./agentClientMocks');
+        return (await mockAgentClients(command, args)) as T;
+      }
       if (command.startsWith('agents_')) {
         const { mockAgents } = await import('./agentMocks');
         return (await mockAgents(command, args)) as T;

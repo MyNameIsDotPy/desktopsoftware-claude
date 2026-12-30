@@ -14,6 +14,7 @@
 //! token leaves this module is [`AgentTokens::external`], used by the
 //! `agents_connection_info` command.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -85,6 +86,31 @@ fn restrict(path: &Path) {
     }
 }
 
+/// The per-client token file in the app's data folder.
+pub const CLIENTS_FILE: &str = "agents.clients.json";
+
+/// The stored client tokens (`client name -> token`); a missing or damaged
+/// file, or an entry that isn't a token, counts as none.
+pub fn load_clients(path: &Path) -> HashMap<String, String> {
+    let Ok(bytes) = std::fs::read(path) else {
+        return HashMap::new();
+    };
+    let mut clients: HashMap<String, String> = serde_json::from_slice(&bytes).unwrap_or_default();
+    clients.retain(|_, token| is_token(token));
+    if !clients.is_empty() {
+        restrict(path);
+    }
+    clients
+}
+
+/// Stores the client tokens at `path`, all or nothing, user-only.
+pub fn write_clients(path: &Path, clients: &HashMap<String, String>) -> Result<(), String> {
+    crate::store::write(path, clients)
+        .map_err(|error| format!("The client tokens could not be saved: {error}."))?;
+    restrict(path);
+    Ok(())
+}
+
 /// How long the external client's changes wait for the user, read when
 /// each request arrives (so a changed setting counts at once).
 pub type WaitSetting = Arc<dyn Fn() -> Duration + Send + Sync>;
@@ -93,6 +119,8 @@ pub type WaitSetting = Arc<dyn Fn() -> Duration + Send + Sync>;
 pub struct AgentTokens {
     table: TokenTable,
     external: Mutex<Option<String>>,
+    /// One token per connected client (`claude-code`, `opencode`).
+    clients: Mutex<HashMap<String, String>>,
     wait: WaitSetting,
 }
 
@@ -110,6 +138,7 @@ impl AgentTokens {
         let tokens = Self {
             table: TokenTable::new(),
             external: Mutex::new(None),
+            clients: Mutex::new(HashMap::new()),
             wait,
         };
         if let Some(token) = external {
@@ -123,14 +152,55 @@ impl AgentTokens {
     }
 
     fn external_session(&self) -> Session {
+        self.client_session(EXTERNAL_CLIENT)
+    }
+
+    fn client_session(&self, client: &str) -> Session {
         Session {
             source: Source::External {
-                client: EXTERNAL_CLIENT.into(),
+                client: client.into(),
             },
             mode: WaitMode::Interactive {
                 wait: (self.wait)(),
             },
         }
+    }
+
+    fn client_slots(&self) -> MutexGuard<'_, HashMap<String, String>> {
+        self.clients.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Makes `token` the token of client `client` (actor `mcp:<client>`);
+    /// its old token is revoked at once.
+    pub fn set_client(&self, client: &str, token: String) {
+        let mut slots = self.client_slots();
+        if let Some(old) = slots.remove(client) {
+            self.table.revoke(&old);
+        }
+        self.table
+            .insert(token.clone(), self.client_session(client));
+        slots.insert(client.to_string(), token);
+    }
+
+    /// Revokes the token of `client`; `true` if it had one.
+    pub fn remove_client(&self, client: &str) -> bool {
+        match self.client_slots().remove(client) {
+            Some(token) => {
+                self.table.revoke(&token);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The token of `client` (**a secret**).
+    pub fn client(&self, client: &str) -> Option<String> {
+        self.client_slots().get(client).cloned()
+    }
+
+    /// Every client token, for storing (**secrets**).
+    pub fn clients(&self) -> HashMap<String, String> {
+        self.client_slots().clone()
     }
 
     /// Whether there is an external token.
@@ -179,7 +249,11 @@ impl AgentTokens {
             .external_slot()
             .as_deref()
             .is_some_and(|external| constant_time_eq(external, token));
-        if is_external {
+        let is_client = self
+            .client_slots()
+            .values()
+            .any(|known| constant_time_eq(known, token));
+        if is_external || is_client {
             return false;
         }
         self.table.revoke(token)
@@ -189,10 +263,10 @@ impl AgentTokens {
 impl TokenAuth for AgentTokens {
     fn resolve(&self, token: &str) -> Option<Session> {
         let session = self.table.resolve(token)?;
-        // The external client's wait follows the setting as it is now.
+        // An external client's wait follows the setting as it is now.
         match (&session.source, session.mode) {
-            (Source::External { .. }, WaitMode::Interactive { .. }) => {
-                Some(self.external_session())
+            (Source::External { client }, WaitMode::Interactive { .. }) => {
+                Some(self.client_session(client))
             }
             _ => Some(session),
         }
@@ -314,6 +388,57 @@ mod tests {
         // The external token is never revoked this way.
         assert!(!tokens.revoke(&"a".repeat(64)));
         assert!(tokens.resolve(&"a".repeat(64)).is_some());
+    }
+
+    #[test]
+    fn each_client_has_its_own_revocable_token() {
+        let wait = Arc::new(AtomicU64::new(10));
+        let tokens = AgentTokens::new(Some("a".repeat(64)), minutes(wait.clone()));
+        tokens.set_client("claude-code", "b".repeat(64));
+        tokens.set_client("opencode", "c".repeat(64));
+        let claude = tokens.resolve(&"b".repeat(64)).unwrap();
+        assert_eq!(claude.source.actor(), "mcp:claude-code");
+        wait.store(2, Ordering::SeqCst);
+        assert_eq!(
+            tokens.resolve(&"c".repeat(64)).unwrap(),
+            Session {
+                source: Source::External {
+                    client: "opencode".into()
+                },
+                mode: WaitMode::Interactive {
+                    wait: Duration::from_secs(120)
+                }
+            }
+        );
+        // Not revocable as a run token.
+        assert!(!tokens.revoke(&"b".repeat(64)));
+        // A new token replaces the old one.
+        tokens.set_client("claude-code", "d".repeat(64));
+        assert!(tokens.resolve(&"b".repeat(64)).is_none());
+        assert_eq!(tokens.client("claude-code"), Some("d".repeat(64)));
+        assert!(tokens.remove_client("claude-code"));
+        assert!(tokens.resolve(&"d".repeat(64)).is_none());
+        assert!(!tokens.remove_client("claude-code"));
+        // The others keep working.
+        assert!(tokens.resolve(&"c".repeat(64)).is_some());
+        assert_eq!(
+            tokens.resolve(&"a".repeat(64)).unwrap().source.actor(),
+            "mcp:mcp"
+        );
+    }
+
+    #[test]
+    fn client_tokens_are_stored_and_read_back() {
+        let folder = scratch("clients");
+        let path = folder.join(CLIENTS_FILE);
+        assert!(load_clients(&path).is_empty());
+        let mut clients = HashMap::new();
+        clients.insert("opencode".to_string(), "e".repeat(64));
+        write_clients(&path, &clients).unwrap();
+        assert_eq!(load_clients(&path), clients);
+        std::fs::write(&path, r#"{"opencode":"short"}"#).unwrap();
+        assert!(load_clients(&path).is_empty());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

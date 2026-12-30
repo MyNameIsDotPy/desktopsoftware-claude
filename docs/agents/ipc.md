@@ -180,6 +180,50 @@ Notes per command:
   Call it after changing either through `update_settings`.
   `approvalWaitMinutes` applies to the next request without a restart.
 
+## Client connections (T1.12)
+
+Code: `crates/app/src/agents/connect.rs`, `crates/core-agents/src/connect/`.
+
+| Command | Arguments | Returns |
+|---|---|---|
+| `agents_clients` | none | `ClientView[]` (Claude Code, then OpenCode) |
+| `agents_connect` | `client: 'claudeCode' \| 'openCode'` | `ClientView` |
+| `agents_disconnect` | `client: 'claudeCode' \| 'openCode'` | `ClientView` |
+
+```ts
+interface ClientView {
+  client: 'claudeCode' | 'openCode';
+  title: string;            // 'Claude Code' / 'OpenCode'
+  installed: boolean;       // the program was found on PATH
+  path: string | null;
+  version: string | null;   // first line of --version
+  connected: boolean;       // `utility` is configured in the client
+  url: string | null;       // the URL it is configured with
+  urlMatches: boolean;      // ...is the server's URL now
+  configPath: string | null; // OpenCode's opencode.json
+  lastError: string | null; // why the last connect/disconnect failed
+}
+```
+
+- **`agents_connect`** needs the server running (its URL is written into the
+  client). Each client gets a token of its own (actor `mcp:claude-code` /
+  `mcp:opencode`); connecting again replaces it and revokes the old one.
+  Claude Code: `claude mcp add --transport http --scope user utility <url>
+  --header "Authorization: Bearer <token>"` (an existing entry is removed
+  first). OpenCode: `mcp.servers.utility` in `opencode.json` (backup
+  `opencode.json.before-utility` made once; a file that doesn't parse is
+  refused; the file is rewritten pretty-printed with keys in alphabetical
+  order). Takes a few seconds; audited (`agents.connect`, actor `user`).
+- **`agents_disconnect`** removes only the `utility` entry and revokes the
+  client's token, also when the client's config could not be changed (the
+  error is returned). Audited (`agents.disconnect`).
+- When the server starts on another port than a client the app connected
+  uses, that client is moved to the new URL with its token before
+  `agents://server` is sent. Clients the app did not connect are left alone.
+- `agents_clients` runs `claude --version`, `claude mcp get utility` and
+  `opencode --version` / `opencode debug paths` (hidden, with timeouts):
+  call it when the card is shown, not in a loop.
+
 ## Settings
 
 `AppSettings.agents` (`get_settings`, `update_settings`):
