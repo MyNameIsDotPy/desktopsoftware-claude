@@ -48,39 +48,87 @@ pub(super) fn tools(env: &Env) -> Vec<Arc<dyn Tool>> {
 }
 
 /// The most entries a folder may have to be moved or recycled as a whole
-/// (they are all checked against the policy first).
-const MAX_FOLDER_ENTRIES: usize = 10_000;
+/// (they are all checked against the policy first). Issue #52: a project
+/// folder with its `node_modules` or `target` easily passes 10,000.
+pub(super) const MAX_FOLDER_ENTRIES: usize = 100_000;
 
-/// Refuses a folder that holds anything agents may not change (secrets,
-/// git internals, links): recycling it would take those along.
-pub(super) fn check_folder_contents(ctx: &ToolCtx, dir: &Path) -> Result<(), ToolError> {
+/// Walks every entry under `dir` (links are not followed: a link is not a
+/// folder here) and calls `visit` with each entry and its path. `visit`
+/// returns the path to descend into for a folder, or `None`. Stops with a
+/// readable error past `limit` entries, and honours the cancel flag on
+/// every entry, so a large folder doesn't hold up a cancelled run.
+pub(super) fn walk_folder(
+    ctx: &ToolCtx,
+    dir: &Path,
+    limit: usize,
+    smaller: &str,
+    mut visit: impl FnMut(&std::fs::DirEntry, PathBuf) -> Result<Option<PathBuf>, ToolError>,
+) -> Result<(), ToolError> {
     let mut stack = vec![dir.to_path_buf()];
     let mut seen = 0usize;
     while let Some(current) = stack.pop() {
         ctx.check_cancelled()?;
         let read = std::fs::read_dir(&current).map_err(|err| ToolError::io(&current, &err))?;
         for item in read {
+            ctx.check_cancelled()?;
             let item = item.map_err(|err| ToolError::io(&current, &err))?;
             seen += 1;
-            if seen > MAX_FOLDER_ENTRIES {
+            if seen > limit {
                 return Err(ToolError::Failed(format!(
-                    "{} holds more than {MAX_FOLDER_ENTRIES} items, too many to check; move or \
-                     recycle smaller parts of it.",
-                    dir.display()
+                    "{} holds more than {} items, too many to check; {smaller}",
+                    dir.display(),
+                    thousands(limit)
                 )));
             }
-            let path = ctx.check_write(&item.path()).map_err(|err| {
+            let path = item.path();
+            if let Some(next) = visit(&item, path)? {
+                stack.push(next);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `100000` as `100,000`, for the refusal sentence.
+pub(super) fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Refuses a folder that holds anything agents may not change (secrets,
+/// git internals, links): recycling it would take those along.
+pub(super) fn check_folder_contents(ctx: &ToolCtx, dir: &Path) -> Result<(), ToolError> {
+    check_folder_contents_within(ctx, dir, MAX_FOLDER_ENTRIES)
+}
+
+/// [`check_folder_contents`] with a given entry limit (tests use a small one).
+pub(super) fn check_folder_contents_within(
+    ctx: &ToolCtx,
+    dir: &Path,
+    limit: usize,
+) -> Result<(), ToolError> {
+    walk_folder(
+        ctx,
+        dir,
+        limit,
+        "move or recycle smaller parts of it.",
+        |item, path| {
+            let path = ctx.check_write(&path).map_err(|err| {
                 ToolError::Failed(format!(
                     "{} can't be changed as a whole because of something inside it: {err}",
                     dir.display()
                 ))
             })?;
-            if item.file_type().is_ok_and(|t| t.is_dir()) {
-                stack.push(path);
-            }
-        }
-    }
-    Ok(())
+            Ok(item.file_type().is_ok_and(|t| t.is_dir()).then_some(path))
+        },
+    )
 }
 
 /// Checks a folder before it is moved or renamed as a whole (ADR-008,
@@ -90,22 +138,21 @@ pub(super) fn check_folder_contents(ctx: &ToolCtx, dir: &Path) -> Result<(), Too
 /// names are listed: no file is opened, links are not followed, and
 /// nothing inside is read.
 pub(super) fn check_folder_movable(ctx: &ToolCtx, dir: &Path) -> Result<(), ToolError> {
-    let mut stack = vec![dir.to_path_buf()];
-    let mut seen = 0usize;
-    while let Some(current) = stack.pop() {
-        ctx.check_cancelled()?;
-        let read = std::fs::read_dir(&current).map_err(|err| ToolError::io(&current, &err))?;
-        for item in read {
-            let item = item.map_err(|err| ToolError::io(&current, &err))?;
-            seen += 1;
-            if seen > MAX_FOLDER_ENTRIES {
-                return Err(ToolError::Failed(format!(
-                    "{} holds more than {MAX_FOLDER_ENTRIES} items, too many to check; move \
-                     smaller parts of it.",
-                    dir.display()
-                )));
-            }
-            let path = item.path();
+    check_folder_movable_within(ctx, dir, MAX_FOLDER_ENTRIES)
+}
+
+/// [`check_folder_movable`] with a given entry limit (tests use a small one).
+pub(super) fn check_folder_movable_within(
+    ctx: &ToolCtx,
+    dir: &Path,
+    limit: usize,
+) -> Result<(), ToolError> {
+    walk_folder(
+        ctx,
+        dir,
+        limit,
+        "move smaller parts of it.",
+        |item, path| {
             if let Some(reason) = ctx.policy.carry_denied(&path) {
                 return Err(ToolError::Failed(format!(
                     "{} can't be moved as a whole because {} is inside it: {reason}.",
@@ -117,12 +164,9 @@ pub(super) fn check_folder_movable(ctx: &ToolCtx, dir: &Path) -> Result<(), Tool
             // folder here: it moves as it is, and what it points to is
             // never looked at.
             let file_type = item.file_type().map_err(|err| ToolError::io(&path, &err))?;
-            if file_type.is_dir() {
-                stack.push(path);
-            }
-        }
-    }
-    Ok(())
+            Ok(file_type.is_dir().then_some(path))
+        },
+    )
 }
 
 /// Whether new items in `dir` would be inside a cloud folder: the nearest
