@@ -13,4 +13,6 @@ File and folder tools (docs/agents/tools.md, "Files and folders").
   steps.rs   step handlers files.move, files.mkdir, files.rename,
              files.recycle (run and undo, for the executor)
   os.rs      Windows calls: moves that never overwrite, local dates
+  onedrive.rs the registered OneDrive folders (HKCU OneDrive Accounts
+             UserFolder), behind a trait tests fake
   tests.rs   tests in temp roots

@@ -30,8 +30,33 @@ pub(crate) struct Caller {
     /// The token's session.
     pub session: Session,
     /// Set when the client disconnects (the response is dropped before it
-    /// was read to the end) or the handler stops waiting.
+    /// was read to the end), the handler stops waiting, or the token is
+    /// revoked.
     pub cancel: Arc<AtomicBool>,
+    /// Tells whether the request's token is still valid.
+    pub token: TokenCheck,
+}
+
+/// The request's bearer token and the [`TokenAuth`] that resolved it, so a
+/// call in flight can notice that its token was revoked (ADR-002 "As
+/// built"). The token never shows in `Debug` output or logs.
+#[derive(Clone)]
+pub(crate) struct TokenCheck {
+    auth: Arc<dyn TokenAuth>,
+    token: Arc<str>,
+}
+
+impl TokenCheck {
+    /// Whether the token no longer resolves (revoked or rotated).
+    pub fn revoked(&self) -> bool {
+        self.auth.resolve(&self.token).is_none()
+    }
+}
+
+impl std::fmt::Debug for TokenCheck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TokenCheck(<redacted>)")
+    }
 }
 
 /// Sets the flag when dropped.
@@ -81,7 +106,10 @@ async fn guard(State(guards): State<Guards>, mut request: Request, next: Next) -
     if !host_allowed(headers, guards.port) || !origin_allowed(headers, guards.port) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let Some(session) = bearer(headers).and_then(|token| guards.auth.resolve(token)) else {
+    let token = bearer(headers);
+    let Some((session, token)) =
+        token.and_then(|token| guards.auth.resolve(token).map(|session| (session, token)))
+    else {
         // One answer for a missing, malformed, unknown or revoked token.
         return (
             StatusCode::UNAUTHORIZED,
@@ -93,9 +121,14 @@ async fn guard(State(guards): State<Guards>, mut request: Request, next: Next) -
         return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
     }
     let cancel = Arc::new(AtomicBool::new(false));
+    let token = TokenCheck {
+        auth: guards.auth.clone(),
+        token: Arc::from(token),
+    };
     request.extensions_mut().insert(Caller {
         session,
         cancel: cancel.clone(),
+        token,
     });
     // Dropped with this future (client gone before the answer) or with the
     // response body (client gone while it streams, or the answer read).

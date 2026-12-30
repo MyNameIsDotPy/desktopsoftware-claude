@@ -23,7 +23,7 @@
 //! Results are bounded: lists have a default and a maximum length, long
 //! texts are cut, and every answer stays under [`MAX_OUTPUT`] (16 KB, ADR-015).
 
-mod args;
+use super::args;
 mod cleaner;
 mod debloat;
 mod disk_health;

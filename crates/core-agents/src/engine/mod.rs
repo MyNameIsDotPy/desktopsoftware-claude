@@ -114,7 +114,8 @@ pub struct PlanOutcome {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "camelCase")]
 pub enum CallOutcome {
-    /// A Read tool's answer.
+    /// A Read tool's answer, or "nothing to do" from a Change or Command
+    /// tool (no plan was made).
     Done(ToolResult),
     /// A Change or Command tool's plan, and what became of it.
     Plan(PlanOutcome),

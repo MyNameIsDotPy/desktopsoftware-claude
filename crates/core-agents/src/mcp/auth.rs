@@ -24,7 +24,9 @@ pub struct Session {
 }
 
 /// Resolves bearer tokens. Called on every request, so a token revoked
-/// between two requests fails on the second.
+/// between two requests fails on the second, and every 250 ms while one of
+/// its tool calls is in flight, so revoking a token also cancels its calls
+/// (a change waiting for the user is then denied). Keep it cheap.
 pub trait TokenAuth: Send + Sync {
     /// The session of `token`, or `None` if it is unknown or revoked.
     /// Implementations compare in constant time ([`constant_time_eq`]).

@@ -126,9 +126,15 @@ fn cloud_dir() -> FileInfo {
     }
 }
 
+/// The tools with fake attributes and no OneDrive account registered (the
+/// real registry of the PC running the tests is never used).
 fn registry_with(attrs: Attrs) -> ToolRegistry {
+    registry_with_onedrive(attrs, Vec::new())
+}
+
+fn registry_with_onedrive(attrs: Attrs, onedrive: Vec<PathBuf>) -> ToolRegistry {
     let mut registry = ToolRegistry::new();
-    register_with(&mut registry, attrs).unwrap();
+    register_with(&mut registry, attrs, Arc::new(onedrive::Fixed(onedrive))).unwrap();
     registry
 }
 
@@ -674,10 +680,11 @@ fn move_refusals() {
         mv(&root.path, &root.join("dest")),
         Err(ToolError::Policy(PolicyError::RootItself { .. }))
     ));
-    // A folder holding git internals is not moved as a whole.
-    let err = mv(&root.join("proj"), &root.join("dest")).unwrap_err();
+    // A folder holding a secret config location is not moved as a whole.
+    root.file(r"home\.ssh\id_ed25519", b"key");
+    let err = mv(&root.join("home"), &root.join("dest")).unwrap_err();
     assert!(
-        err.to_string().contains("because of something inside it"),
+        err.to_string().contains("can't be moved as a whole"),
         "{err}"
     );
     // Into itself, missing source, missing folder, bad name.
@@ -765,6 +772,254 @@ fn onedrive_items_move_within_onedrive_only() {
     )
     .unwrap_err();
     assert!(err.to_string().contains("download"), "{err}");
+}
+
+/// A git repository in `dir`: `git init` and one commit when git is
+/// installed, else the same layout by hand. Plus a `.env` file.
+fn fixture_repo(root: &TempRoot, rest: &str) -> PathBuf {
+    let dir = root.dir(rest);
+    std::fs::write(dir.join("README.md"), b"# fixture\n").unwrap();
+    std::fs::write(dir.join(".env"), b"TOKEN=not-a-real-secret\n").unwrap();
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(&dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
+            .output()
+            .is_ok_and(|out| out.status.success())
+    };
+    let made = git(&["init", "-q"])
+        && git(&["add", "README.md"])
+        && git(&["-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"]);
+    if !made {
+        root.file(&format!(r"{rest}\.git\HEAD"), b"ref: refs/heads/main\n");
+        root.file(&format!(r"{rest}\.git\config"), b"[core]\n");
+        root.dir(&format!(r"{rest}\.git\objects\ab"));
+    }
+    assert!(dir.join(r".git\HEAD").exists());
+    dir
+}
+
+/// A junction at `link` to `target` (no administrator rights needed).
+fn junction(link: &Path, target: &Path) -> bool {
+    std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .output()
+        .is_ok_and(|out| out.status.success())
+}
+
+#[test]
+fn a_git_repo_with_env_files_and_links_moves_whole_and_undoes() {
+    let root = TempRoot::new("whole");
+    let elsewhere = TempRoot::new("whole-target");
+    let target_file = elsewhere.file("outside.txt", b"never touched");
+    let repo = fixture_repo(&root, r"work\repo");
+    std::fs::write(repo.join(".env.local"), b"X=1").unwrap();
+    let linked = junction(&repo.join("linked"), &elsewhere.path);
+    assert!(linked, "mklink /J needs no administrator rights");
+    root.dir("archive");
+    let r = registry();
+    let ctx = rw(&root);
+    let before = snapshot(&repo);
+
+    let draft = plan(call(
+        &r,
+        &ctx,
+        "files_move",
+        json!({ "items": [ { "from": repo, "toFolder": root.join("archive") } ] }),
+    ));
+    let moved_to = root.join(r"archive\repo");
+    assert_eq!(moves(&draft), [(s(&repo), s(&moved_to))]);
+    assert_eq!(draft.undoable, Undoable::Yes);
+    assert!(repo.exists(), "planning changes nothing");
+
+    let done = run(&r, &ctx, &draft).unwrap();
+    assert!(!repo.exists());
+    assert!(moved_to.join(r".git\HEAD").exists());
+    assert_eq!(
+        std::fs::read(moved_to.join(".env")).unwrap(),
+        b"TOKEN=not-a-real-secret\n"
+    );
+    if linked {
+        // The junction moved as a link; what it points to stayed put.
+        let meta = std::fs::symlink_metadata(moved_to.join("linked")).unwrap();
+        assert!(meta.file_type().is_symlink() || !meta.is_dir());
+        assert_eq!(std::fs::read(&target_file).unwrap(), b"never touched");
+    }
+
+    undo(&r, &ctx, &done).unwrap();
+    assert!(!moved_to.exists());
+    assert_eq!(snapshot(&repo), before, "everything is back as it was");
+    assert_eq!(std::fs::read(&target_file).unwrap(), b"never touched");
+
+    // A rename of the whole repository works the same way.
+    let draft = plan(call(
+        &r,
+        &ctx,
+        "files_rename",
+        json!({ "path": repo, "newName": "repo-old" }),
+    ));
+    let done = run(&r, &ctx, &draft).unwrap();
+    assert!(root.join(r"work\repo-old\.git\HEAD").exists());
+    undo(&r, &ctx, &done).unwrap();
+    assert!(repo.join(r".git\HEAD").exists());
+}
+
+#[test]
+fn a_folder_with_a_denied_location_inside_never_moves_whole() {
+    let root = TempRoot::new("whole-denied");
+    root.dir("dest");
+    let r = registry();
+    let ctx = rw(&root);
+    for (i, inside) in [
+        r".ssh\id_ed25519",
+        r"deep\down\AppData\Local\x.txt",
+        r".claude\settings.json",
+        r".codex\config.toml",
+        r".config\opencode\opencode.json",
+        r".t3\x",
+        r".gnupg\pubring.kbx",
+        r".aws\credentials",
+        r".azure\x",
+        r".kube\config",
+        r".docker\config.json",
+        r"Chrome\User Data\Default\x",
+        r"Mozilla\Firefox\Profiles\abc\x",
+        r"keys\vault.kdbx",
+        r"keys\cert.pfx",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let folder = format!("box{i}");
+        root.file(&format!(r"{folder}\{inside}"), b"x");
+        let from = root.join(&folder);
+        let err = call(
+            &r,
+            &ctx,
+            "files_move",
+            json!({ "items": [ { "from": from, "toFolder": root.join("dest") } ] }),
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("can't be moved as a whole"),
+            "{inside}: {err}"
+        );
+        let err = call(
+            &r,
+            &ctx,
+            "files_rename",
+            json!({ "path": from, "newName": format!("{folder}-x") }),
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("can't be moved as a whole"),
+            "{inside}: {err}"
+        );
+        assert!(from.exists());
+    }
+
+    // Added after planning: the step refuses at run time.
+    let repo = fixture_repo(&root, "late");
+    let draft = plan(call(
+        &r,
+        &ctx,
+        "files_move",
+        json!({ "items": [ { "from": repo, "toFolder": root.join("dest") } ] }),
+    ));
+    root.file(r"late\sub\.aws\credentials", b"x");
+    let err = run(&r, &ctx, &draft).unwrap_err();
+    assert!(
+        err.to_string().contains("can't be moved as a whole"),
+        "{err}"
+    );
+    assert!(repo.exists() && !root.join(r"dest\late").exists());
+
+    // Recycling a folder still refuses git internals and secrets inside.
+    let repo = fixture_repo(&root, "bin-me");
+    let err = call(&r, &ctx, "files_recycle", json!({ "paths": [repo] })).unwrap_err();
+    assert!(
+        err.to_string().contains("because of something inside it"),
+        "{err}"
+    );
+}
+
+#[test]
+fn moving_a_folder_back_refuses_a_denied_location_added_since() {
+    let root = TempRoot::new("whole-undo");
+    let repo = fixture_repo(&root, "repo");
+    root.dir("dest");
+    let r = registry();
+    let ctx = rw(&root);
+    let draft = plan(call(
+        &r,
+        &ctx,
+        "files_move",
+        json!({ "items": [ { "from": repo, "toFolder": root.join("dest") } ] }),
+    ));
+    let done = run(&r, &ctx, &draft).unwrap();
+    // Deep inside, so the folder's own fingerprint does not change.
+    root.file(r"dest\repo\.git\nested\.ssh\known_hosts", b"x");
+    let err = undo(&r, &ctx, &done).unwrap_err();
+    assert!(
+        err.to_string().contains("can't be moved as a whole"),
+        "{err}"
+    );
+    assert!(root.join(r"dest\repo").exists() && !repo.exists());
+}
+
+#[test]
+fn registered_onedrive_folders_keep_their_items() {
+    let root = TempRoot::new("onedrive-reg");
+    let personal = root.dir("OneDrive");
+    let work = root.dir("OneDrive - Contoso");
+    root.dir(r"OneDrive\Archive");
+    root.dir("Local");
+    // Plain files: the registered folder decides, not the attributes.
+    let file = root.file(r"OneDrive\Documents\report.docx", b"x");
+    let folder = root.dir(r"OneDrive\Photos");
+    let r = registry_with_onedrive(Arc::new(System), vec![personal.clone(), work.clone()]);
+    let ctx = rw(&root);
+    let mv = |from: &Path, to: &Path| {
+        call(
+            &r,
+            &ctx,
+            "files_move",
+            json!({ "items": [ { "from": from, "toFolder": to } ] }),
+        )
+    };
+    // Within the same OneDrive: allowed.
+    let draft = plan(mv(&file, &root.join(r"OneDrive\Archive")));
+    assert_eq!(draft.steps.len(), 1);
+    assert!(mv(&folder, &root.join(r"OneDrive\Archive")).is_ok());
+    // Out of it, to a local folder or to another account's folder: refused.
+    for to in [root.join("Local"), work.clone()] {
+        for from in [&file, &folder] {
+            let err = mv(from, &to).unwrap_err();
+            assert!(err.to_string().contains("is in OneDrive"), "{err}");
+        }
+    }
+    // Into OneDrive from outside is not a download: allowed.
+    let local = root.file(r"Local\notes.txt", b"n");
+    assert!(mv(&local, &personal).is_ok());
+
+    // The step checks again when it runs: OneDrive registered after planning.
+    // Planned while no account was registered, run with one.
+    let draft = plan(call(
+        &registry(),
+        &ctx,
+        "files_move",
+        json!({ "items": [ { "from": file, "toFolder": root.join("Local") } ] }),
+    ));
+    let err = run(&r, &ctx, &draft).unwrap_err();
+    assert!(err.to_string().contains("is in OneDrive"), "{err}");
+    assert!(file.exists());
 }
 
 #[test]
@@ -944,16 +1199,28 @@ fn sort_by_type() {
     assert!(root.join(r"Other\c.xyz").exists());
     // Without includeSubfolders, subfolders stay as they are.
     assert!(root.join(r"sub\d.mp3").exists());
-    // Sorted already: nothing to do.
-    assert!(
-        call(
-            &r,
-            &ctx,
-            "files_sort",
-            json!({ "folder": root.path, "rule": { "kind": "byType" } })
+    // Sorted already: nothing to do is an answer, not an error or a plan.
+    let before = snapshot(&root.path);
+    let outcome = call(
+        &r,
+        &ctx,
+        "files_sort",
+        json!({ "folder": root.path, "rule": { "kind": "byType" } }),
+    )
+    .unwrap();
+    let ToolOutcome::Done(answer) = outcome else {
+        panic!("expected an answer, got a plan");
+    };
+    assert_eq!(
+        answer.summary,
+        format!(
+            "Nothing to sort in {}: 0 files are already in place, 0 skipped.",
+            root.path.display()
         )
-        .is_err()
     );
+    assert_eq!(answer.data["nothingToDo"], true);
+    assert_eq!(answer.data["inPlace"], 0);
+    assert_eq!(snapshot(&root.path), before);
     // With subfolders: d.mp3 moves, the bucket folders are not walked.
     let draft = plan(call(
         &r,
@@ -1191,4 +1458,58 @@ fn sort_through_the_engine_and_undo() {
     assert_eq!(undone.undone.len(), 4, "{undone:?}");
     assert!(a.exists() && b.exists());
     assert!(!root.join("Images").exists() && !root.join("Documents").exists());
+}
+
+#[test]
+fn nothing_to_sort_through_the_engine_stores_no_plan() {
+    use crate::approval::WaitMode;
+    use crate::engine::{CallOutcome, Engine, EngineParts};
+    use crate::store::AgentStore;
+
+    let root = TempRoot::new("engine-nothing");
+    root.file(r"Images\a.jpg", b"a");
+    let policy = policy(&[(&root, Access::ReadWrite)]);
+    let engine = Engine::new(EngineParts::new(
+        Arc::new(registry()),
+        Arc::new(AgentStore::open_in_memory().unwrap()),
+        policy.clone(),
+    ));
+    let outcome = engine
+        .call_tool(
+            &ctx_for(policy),
+            "files_sort",
+            json!({ "folder": root.path, "rule": { "kind": "byType" } }),
+            WaitMode::Queue,
+            &mut |_| {},
+        )
+        .unwrap();
+    let CallOutcome::Done(answer) = outcome else {
+        panic!("expected an answer");
+    };
+    assert!(answer.summary.starts_with("Nothing to sort in "));
+    assert!(engine.pending().unwrap().plans.is_empty());
+}
+
+// ------------------------------------------------------------------ timing
+
+/// Planning time of 5000 moves, run on purpose: `cargo test -p core-agents
+/// --release -- --ignored plan_5000_moves_timing --nocapture`.
+#[test]
+#[ignore = "timing, run on purpose"]
+fn plan_5000_moves_timing() {
+    let root = TempRoot::new("timing");
+    root.dir("out");
+    let items: Vec<Value> = (0..MAX_STEPS)
+        .map(|i| {
+            let from = root.file(&format!(r"in\f{i}.txt"), b"x");
+            json!({ "from": from, "toFolder": root.join("out") })
+        })
+        .collect();
+    let r = registry();
+    let ctx = rw(&root);
+    let started = std::time::Instant::now();
+    let draft = plan(call(&r, &ctx, "files_move", json!({ "items": items })));
+    let elapsed = started.elapsed();
+    assert_eq!(draft.steps.len(), MAX_STEPS);
+    println!("planning {MAX_STEPS} moves took {elapsed:?}");
 }

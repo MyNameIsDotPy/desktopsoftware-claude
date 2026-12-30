@@ -70,6 +70,13 @@ impl Tool for WriteTool {
         &self.0
     }
     fn call(&self, _ctx: &ToolCtx, args: Value) -> Result<ToolOutcome, ToolError> {
+        // "Nothing to do" (ADR-005a): an answer, no plan.
+        if args["nothing"] == true {
+            return Ok(ToolOutcome::Done(ToolResult {
+                summary: "Nothing to write.".into(),
+                data: json!({ "nothingToDo": true }),
+            }));
+        }
         let path = args["path"]
             .as_str()
             .ok_or_else(|| ToolError::InvalidArgs("path is required.".into()))?;
@@ -717,6 +724,90 @@ async fn only_the_mcp_endpoint_and_protocol_basics_are_served() {
         }
     }
     assert_eq!(answered, ["ping", "tools/list", "tools/call"]);
+    s.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_tool_with_nothing_to_do_answers_without_a_plan() {
+    let s = server().await;
+    let mut c = Client::connect(&s, LONG).await;
+    let result = c.tool("test_write", json!({ "nothing": true })).await;
+    assert_ne!(result["isError"], true, "{result}");
+    assert_eq!(result["content"][0]["text"], "Nothing to write.");
+    assert_eq!(result["structuredContent"], json!({ "nothingToDo": true }));
+    assert!(s.engine.pending().unwrap().plans.is_empty());
+    let history = c.tool("history_recent", json!({})).await;
+    assert_eq!(history["structuredContent"]["plans"], json!([]));
+    s.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn revoking_a_token_cancels_its_waiting_call_and_denies_the_plan() {
+    let s = server().await;
+    let c = Client::connect(&s, LONG).await;
+    let body = json!({
+        "jsonrpc": "2.0", "id": 21, "method": "tools/call",
+        "params": { "name": "test_write", "arguments": { "path": s.file("r.txt") } }
+    });
+    let request = c.request(&body);
+    let call = tokio::spawn(async move {
+        let response = request.send().await.unwrap();
+        response.text().await.unwrap_or_default()
+    });
+    let plan = s.wait_for_pending().await;
+    let started = std::time::Instant::now();
+    assert!(s.tokens.revoke(LONG));
+    // The call returns long before its 20 s wait is up.
+    let body = tokio::time::timeout(Duration::from_secs(5), call)
+        .await
+        .expect("the call ended after the token was revoked")
+        .unwrap();
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let reply = messages(&body).into_iter().find(|m| m["id"] == 21).unwrap();
+    let outcome = &reply["result"]["structuredContent"];
+    assert_eq!(outcome["state"], "denied", "{reply}");
+    let record = s.engine.store().get_plan(&plan.plan.id).unwrap().unwrap();
+    assert_eq!(record.state, PlanState::Denied);
+    assert_eq!(record.result, Some(json!({ "reason": RUN_STOPPED })));
+    assert!(!s.file("r.txt").exists());
+    s.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn history_recent_shows_only_the_callers_plans() {
+    let s = server().await;
+    let mut queue = Client::connect(&s, QUEUE).await;
+    let mine = queue
+        .tool("test_write", json!({ "path": s.file("q.txt") }))
+        .await;
+    let plan_id = mine["structuredContent"]["planId"].clone();
+    // A plan of another caller, made directly through the engine.
+    let other = crate::tool::ToolCtx::new(
+        Source::External {
+            client: "other".into(),
+        },
+        Arc::new(PathPolicy::default()),
+        0,
+    );
+    s.engine
+        .call_tool(
+            &other,
+            "test_write",
+            json!({ "path": s.file("o.txt") }),
+            WaitMode::Queue,
+            &mut |_| {},
+        )
+        .unwrap();
+    let history = queue.tool("history_recent", json!({})).await;
+    let plans = history["structuredContent"]["plans"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(plans.len(), 1, "{plans:?}");
+    assert_eq!(plans[0]["planId"], plan_id);
+    let mut short = Client::connect(&s, SHORT).await;
+    let theirs = short.tool("history_recent", json!({})).await;
+    assert_eq!(theirs["structuredContent"]["plans"], json!([]));
     s.stop().await;
 }
 

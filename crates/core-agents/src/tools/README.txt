@@ -6,6 +6,9 @@ own tools (and step handlers) through its `register` function, so families can
 be added in parallel without editing a shared list.
 
   mod.rs     the list of tool modules
+  args.rs    strict argument parsing with readable errors (shared)
+  output.rs  command output: 64 KB per stream kept in the journal, the
+             last 8 KB per stream shown to the agent (ADR-005a)
   files/     files and folders: list, search, stat, read text, largest,
              duplicates (Read); move, mkdir, rename, recycle, sort (Change)
   engine.rs  the engine's own read tools: roots_list, plan_status,
