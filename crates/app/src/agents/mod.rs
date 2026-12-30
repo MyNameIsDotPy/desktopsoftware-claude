@@ -51,6 +51,7 @@ use core_agents::exec::ElevatedRunner;
 use core_agents::journal::{History, UndoReport};
 use core_agents::mcp::TokenAuth;
 use core_agents::store::{PlanList, PlanRecord, RunState};
+use core_agents::tools::system::change::PowerPin;
 use core_agents::{
     AgentStore, PathPolicy, PlanId, PolicySource, Root, RunId, RunnerKind, SkippedRoot, ToolError,
     ToolRegistry,
@@ -124,14 +125,28 @@ impl std::fmt::Debug for Agents {
 
 /// The tools agents get: engine, files, system, projects
 /// ([`core_agents::default_registry`]). The app's engine and the elevated
-/// helper ([`elevated`]) both build their registry here. With the
-/// `agent-test-helper` feature the test step `test.admin_echo` is added.
-pub fn registry(store: Arc<AgentStore>) -> Result<ToolRegistry, String> {
+/// helper ([`elevated`]) both build their registry here, with the app's
+/// data folder `data` (`crate::data_dir`, or `settings::saved_data_dir` in
+/// the helper: the same folder), where the system change tools find the
+/// quarantine and the debloat and service backups the pages use.
+/// `power_pin` reads the power plan pinned on the Power page (the app
+/// passes it; the helper, which never runs power plan steps, has none).
+/// With the `agent-test-helper` feature the test step `test.admin_echo` is
+/// added.
+pub fn registry(
+    store: Arc<AgentStore>,
+    data: &Path,
+    power_pin: Option<PowerPin>,
+) -> Result<ToolRegistry, String> {
     let failed = |error: core_agents::RegistryError| {
         format!("The agent tools could not be set up: {error}.")
     };
+    let mut system_env = core_agents::tools::system::SystemChangeEnv::new(data);
+    if let Some(pin) = power_pin {
+        system_env = system_env.with_power_pin(pin);
+    }
     #[cfg_attr(not(feature = "agent-test-helper"), allow(unused_mut))]
-    let mut registry = core_agents::default_registry(store).map_err(failed)?;
+    let mut registry = core_agents::default_registry(store, system_env).map_err(failed)?;
     #[cfg(feature = "agent-test-helper")]
     core_agents::elevated::test_kind::register(&mut registry).map_err(failed)?;
     Ok(registry)
@@ -298,7 +313,14 @@ impl Agents {
                 });
             Duration::from_secs(60 * u64::from(minutes))
         });
-        let registry = registry(store.clone())?;
+        // The Power page's pin, read the way its watchdog reads it.
+        let pin_app = app.clone();
+        let power_pin: PowerPin = Arc::new(move || {
+            pin_app
+                .try_state::<crate::ipc::system::PowerPlanState>()
+                .and_then(|state| state.pinned())
+        });
+        let registry = registry(store.clone(), data, Some(power_pin))?;
         // The helper's runner checks plans against the same tools before
         // the UAC prompt.
         let elevated = elevated_runner(app, Arc::new(registry.clone()));

@@ -4,11 +4,11 @@
 //! IPC for the Processes and Services pages.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::sync::Mutex;
 
 use core_model::{AuditOutcome, Privilege};
 use core_process::processes::{Priority, ProcessInfo, ProcessMonitor};
+use core_process::service_backups::ServiceBackups;
 use core_process::services::{self, ServiceAction, ServiceInfo, StartType};
 use tauri::{AppHandle, Manager, State};
 
@@ -98,23 +98,10 @@ pub fn process_set_priority(
 // -- Services ---------------------------------------------------------------
 
 /// Original start types, saved the first time this app changes a service,
-/// so "Revert" restores exactly what Windows had.
-fn backups_path(app: &AppHandle) -> PathBuf {
-    crate::data_dir(app).join("service-backups.json")
-}
-
-fn load_backups(app: &AppHandle) -> Result<BTreeMap<String, StartType>, String> {
-    Ok(crate::store::read(&backups_path(app))?.unwrap_or_default())
-}
-
-fn save_backups(app: &AppHandle, backups: &BTreeMap<String, StartType>) -> Result<(), String> {
-    crate::store::write(&backups_path(app), backups).map_err(|error| error.to_string())
-}
-
-/// Reading, changing and saving the backups: one at a time.
-fn backups_lock() -> std::sync::MutexGuard<'static, ()> {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    LOCK.lock().unwrap_or_else(|held| held.into_inner())
+/// so "Revert" restores exactly what Windows had. The agents' service step
+/// uses the same file and rules ([`ServiceBackups`]).
+fn backups(app: &AppHandle) -> ServiceBackups {
+    ServiceBackups::in_data_dir(&crate::data_dir(app))
 }
 
 #[derive(serde::Serialize)]
@@ -131,7 +118,7 @@ pub async fn services_list(app: AppHandle) -> Result<ServicesView, String> {
         Ok(ServicesView {
             services: services::list()?,
             // The list is worth showing without them.
-            changed: load_backups(&app).unwrap_or_default(),
+            changed: backups(&app).load().unwrap_or_default(),
         })
     })
     .await
@@ -175,21 +162,14 @@ pub async fn service_set_start_type(
     start_type: StartType,
 ) -> Result<(), String> {
     crate::jobs::blocking(move || {
-        let _guard = backups_lock();
-        let mut backups = load_backups(&app)?;
-        // Back up before writing; keep the very first original only.
-        let first = !backups.contains_key(&name);
-        if first {
-            let original = services::read_start_type(&name)?;
-            backups.insert(name.clone(), original);
-            save_backups(&app, &backups)?;
-        }
-        let result = services::set_start_type(&name, start_type);
-        if result.is_err() && first {
-            // Nothing changed, so there is nothing to take back.
-            backups.remove(&name);
-            let _ = save_backups(&app, &backups);
-        }
+        let result = backups(&app)
+            .set_start_type(
+                &name,
+                start_type,
+                services::read_start_type,
+                services::set_start_type,
+            )
+            .map(|_| ());
         let audit = app.state::<AuditService>();
         audit.record(
             "service.start_type",
@@ -214,14 +194,7 @@ pub async fn service_set_start_type(
 #[tauri::command]
 pub async fn service_revert(app: AppHandle, name: String) -> Result<StartType, String> {
     crate::jobs::blocking(move || {
-        let _guard = backups_lock();
-        let mut backups = load_backups(&app)?;
-        let original = *backups
-            .get(&name)
-            .ok_or("No saved start type for this service.")?;
-        services::set_start_type(&name, original)?;
-        backups.remove(&name);
-        save_backups(&app, &backups)?;
+        let original = backups(&app).revert(&name, services::set_start_type)?;
         let audit = app.state::<AuditService>();
         audit.record(
             "service.revert",

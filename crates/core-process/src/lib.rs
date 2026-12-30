@@ -6,4 +6,5 @@
 //! services Windows itself depends on.
 
 pub mod processes;
+pub mod service_backups;
 pub mod services;

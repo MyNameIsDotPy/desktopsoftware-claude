@@ -25,14 +25,23 @@ use crate::tool::Tier;
 
 /// The step kinds the elevated helper may run.
 ///
-/// Empty for now: no tool has administrator steps yet. Task T4.5 (system
-/// change tools: services, startup HKLM, admin cleaner targets, debloat
-/// items with admin privilege, restore point) adds its kinds here, each
-/// with a test that its handler's `needs_admin` is true.
+/// The system change steps whose handlers can need administrator rights
+/// (task T4.5): machine-wide startup entries, services, cleaner categories
+/// in Windows folders, debloat items with the elevated privilege, restore
+/// points. Each still runs elevated only when its handler's `needs_admin`
+/// is true for that step (rule 4): a user's own startup entry, for
+/// example, runs in the app. Power plans need no admin and are not here.
 ///
 /// Never add a kind that runs a command or a script (see
 /// [`is_forbidden_kind`]; a test checks this list against it).
-pub const ELEVATED_KINDS: &[&str] = &[];
+pub const ELEVATED_KINDS: &[&str] = &[
+    "system.startup_set",
+    "system.service_control",
+    "system.service_start_type",
+    "system.clean",
+    "system.debloat_apply",
+    "system.restore_point",
+];
 
 /// The step kind of the test-only admin tool ([`super::test_kind`]): in the
 /// allowlist only in unit tests and with the `test-helper` feature.
@@ -185,6 +194,80 @@ mod tests {
             assert!(crate::step::is_valid_kind(kind), "{kind}");
         }
         assert!(!is_forbidden_kind(TEST_ADMIN_KIND));
+    }
+
+    #[test]
+    fn the_allowlist_is_exactly_the_system_admin_kinds() {
+        assert_eq!(
+            ELEVATED_KINDS,
+            [
+                "system.startup_set",
+                "system.service_control",
+                "system.service_start_type",
+                "system.clean",
+                "system.debloat_apply",
+                "system.restore_point",
+            ]
+        );
+        assert!(!is_allowed_kind("system.power_plan_set"));
+        assert!(!is_allowed_kind("shell.run"));
+        assert!(!is_allowed_kind("projects.run_check"));
+    }
+
+    /// Real change tools over the fake system: an admin step is accepted, a
+    /// step that needs no admin (a user's own startup entry) is refused and
+    /// so runs in the app, and command kinds stay refused.
+    #[test]
+    fn system_change_plans_pass_only_for_their_admin_steps() {
+        use crate::tools::system::change::fake::{Fake, plan, registry as change_registry};
+        let (r, _fake, _dir) = change_registry(Fake::default());
+        let source = crate::tool::Source::External {
+            client: "test".into(),
+        };
+        let stored = |tool: &str, args: serde_json::Value| {
+            Plan::new(plan(&r, tool, args.clone()), source.clone(), tool, args, 1).unwrap()
+        };
+        let machine = stored(
+            "system_startup_set",
+            serde_json::json!({ "id": "hklm-run:Vendor", "enabled": false }),
+        );
+        assert_eq!(admin_steps(&r, &machine), vec![0]);
+        assert!(check_request(&r, &machine, &[0]).is_ok());
+
+        let user = stored(
+            "system_clean",
+            serde_json::json!({ "categories": ["user-temp", "windows-temp"] }),
+        );
+        assert_eq!(admin_steps(&r, &user), vec![1]);
+        let err = check_request(&r, &user, &[0]).unwrap_err();
+        assert!(err.contains("does not need administrator"), "{err}");
+        assert!(check_request(&r, &user, &[1]).is_ok());
+
+        for (tool, args) in [
+            (
+                "system_service_set",
+                serde_json::json!({ "name": "wuauserv", "startType": "manual", "action": "stop" }),
+            ),
+            (
+                "system_restore_point",
+                serde_json::json!({ "description": "x" }),
+            ),
+            (
+                "system_debloat_apply",
+                serde_json::json!({ "itemIds": ["policy"] }),
+            ),
+        ] {
+            let p = stored(tool, args);
+            let all: Vec<u32> = p.steps.iter().map(|s| s.index).collect();
+            assert_eq!(admin_steps(&r, &p), all, "{tool}");
+            assert!(check_request(&r, &p, &all).is_ok(), "{tool}");
+        }
+        // A command kind smuggled into a system tool's plan is still refused.
+        let mut tampered = machine.clone();
+        tampered.steps[0].kind = "shell.run_command".into();
+        tampered.hash = tampered.compute_hash().unwrap();
+        let err = check_request(&r, &tampered, &[0]).unwrap_err();
+        assert!(err.contains("commands never run"), "{err}");
     }
 
     #[test]

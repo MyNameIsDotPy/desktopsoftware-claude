@@ -13,8 +13,10 @@ be added in parallel without editing a shared list.
              duplicates (Read); move, mkdir, rename, recycle, sort (Change)
   engine.rs  the engine's own read tools: roots_list, plan_status,
              history_recent
-  system/    read-only tools over the app's own features (overview, startup,
+  system/    tools over the app's own features: read (overview, startup,
              services, processes, cleaner scan, debloat state, disk health)
+             and change (startup, services, clean, debloat, power plan,
+             restore point; system/change/)
   projects/  project tools: find, git status, summary, outdated dependencies,
              run a project's own check (Command tier)
   shell/     run_command: one PowerShell command in a root, after the user

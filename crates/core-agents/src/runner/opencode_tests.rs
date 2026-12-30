@@ -34,7 +34,16 @@ use crate::tool::RunnerKind;
 const TOKEN: &str = "run-token-0123456789abcdef0123456789abcdef";
 
 fn registry() -> ToolRegistry {
-    crate::tools::default_registry(Arc::new(AgentStore::open_in_memory().unwrap())).unwrap()
+    crate::tools::default_registry(
+        Arc::new(AgentStore::open_in_memory().unwrap()),
+        system_env(),
+    )
+    .unwrap()
+}
+
+/// The system change tools' env; no test here runs one of their steps.
+fn system_env() -> crate::tools::system::SystemChangeEnv {
+    crate::tools::system::SystemChangeEnv::new(std::env::temp_dir())
 }
 
 fn request(root: &TempRoot, policy: PathPolicy, model: Option<&str>) -> RunRequest {
@@ -547,7 +556,7 @@ struct LiveServer {
 impl LiveServer {
     fn start(policy: Arc<PathPolicy>) -> Self {
         Self::start_with(policy, |store| {
-            crate::tools::default_registry(store).unwrap()
+            crate::tools::default_registry(store, system_env()).unwrap()
         })
     }
 

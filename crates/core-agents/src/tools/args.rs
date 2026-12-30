@@ -52,6 +52,56 @@ impl Args {
         self.map.get(name).filter(|value| !value.is_null())
     }
 
+    /// Whether `name` was given (and is not `null`).
+    pub fn has(&self, name: &str) -> bool {
+        self.get(name).is_some()
+    }
+
+    /// A list of distinct non-empty texts of at most `max_chars` each, at
+    /// least one and at most `max_items`; `None` when absent.
+    pub fn text_list(
+        &self,
+        name: &str,
+        max_items: usize,
+        max_chars: usize,
+    ) -> Result<Option<Vec<String>>, ToolError> {
+        let Some(value) = self.get(name) else {
+            return Ok(None);
+        };
+        let items = value.as_array().ok_or_else(|| {
+            invalid(format!(
+                "\"{name}\" must be a list of texts, got {}.",
+                kind(value)
+            ))
+        })?;
+        if items.is_empty() || items.len() > max_items {
+            return Err(invalid(format!(
+                "\"{name}\" must list from 1 to {max_items} items."
+            )));
+        }
+        let mut out: Vec<String> = Vec::with_capacity(items.len());
+        for item in items {
+            let text = item
+                .as_str()
+                .map(str::trim)
+                .filter(|text| !text.is_empty() && text.chars().count() <= max_chars)
+                .ok_or_else(|| {
+                    invalid(format!(
+                        "\"{name}\" has {}, which is not a text of 1 to {max_chars} characters.",
+                        short(item)
+                    ))
+                })?;
+            if out.iter().any(|seen| seen == text) {
+                return Err(invalid(format!(
+                    "\"{name}\" lists \"{}\" twice.",
+                    quoted(text)
+                )));
+            }
+            out.push(text.to_owned());
+        }
+        Ok(Some(out))
+    }
+
     /// A whole number from 1 to `max`, or `default` when absent.
     pub fn limit(&self, name: &str, default: usize, max: usize) -> Result<usize, ToolError> {
         let Some(value) = self.get(name) else {

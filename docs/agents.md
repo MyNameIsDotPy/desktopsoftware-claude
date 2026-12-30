@@ -77,9 +77,25 @@ They **propose changes**, and nothing happens until you allow them:
   (2 minutes unless the agent asks for more, at most 30) and its output cut to
   a reasonable size.
 
-Changes to the system itself, such as startup entries, services, cleaning,
-debloat, power plans and restore points, are **coming**. Some of them will need
-administrator rights (see below).
+- change the system the way the app's own pages do:
+  - enable or disable a startup program (machine-wide ones need administrator
+    rights);
+  - change a service's start type and start, stop or restart it (always with
+    administrator rights). The original start type is saved in the same
+    backup the Services page uses, so its *Revert* works too. Services
+    Windows needs to run safely are never touched;
+  - clean cleaner categories into the app's quarantine, where files stay for
+    30 days (Windows folders need administrator rights). The Recycle Bin is
+    never emptied by an agent;
+  - apply debloat tweaks, backed up first. Removing a bundled app can't be
+    undone (it comes back from the Microsoft Store), and the dialog says so;
+  - switch the power plan (not while you have a plan pinned on the Power
+    page; unpin it there first);
+  - create a restore point (administrator rights).
+
+  Each step checks again, just before it runs, that what it changes is still
+  as it was when you allowed it, and stops with *"changed since you approved
+  it"* otherwise.
 
 Never offered to agents: driver updates, ending processes or changing their
 priority, display colours, overlay and widget settings, removing power plans,
@@ -125,6 +141,12 @@ step: done, failed, undone, not run, or *unsure*.
 - Files sent to the **Recycle Bin** are restored from the Recycle Bin itself, as
   usual; the app's Undo doesn't do that, so those steps are marked as not
   undoable (and as risky) before you allow them.
+- System changes are undone from the app's own backups: a startup entry is
+  switched back, a service gets its old start type or state, cleaned files
+  come back from the quarantine, a debloat tweak is reverted, the previous
+  power plan is made active again. A service restart, a removed app and a
+  restore point can't be undone. Undoing a step that needed administrator
+  rights asks for them again.
 - Commands and project checks can't be undone.
 - **Unsure** means the app was closed while that step ran. Check that item by
   hand; it is never undone automatically.

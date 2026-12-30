@@ -19,8 +19,8 @@ merged by the tech lead in order.
 
 As built in M1: the MCP server lives in `core-agents` (T1.9), `run_command`
 is offered to agents (T1.8), the elevated helper runs only allowlisted step
-kinds and none are allowlisted yet (system change tools come in T4.5), and
-each connected client has its own token (T1.12).
+kinds (none in M1; T4.5 allowlisted the six system change kinds that can
+need admin), and each connected client has its own token (T1.12).
 
 ## M0 Setup (tech lead)
 

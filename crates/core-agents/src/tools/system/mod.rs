@@ -22,8 +22,14 @@
 //!
 //! Results are bounded: lists have a default and a maximum length, long
 //! texts are cut, and every answer stays under [`MAX_OUTPUT`] (16 KB, ADR-015).
+//!
+//! The Change-tier tools over the same features (startup, services,
+//! cleaner, debloat, power plans, restore points; task T4.5) are in
+//! [`change`] and registered separately with [`register_changes`], since
+//! they need the app's data folder ([`SystemChangeEnv`]).
 
 use super::args;
+pub mod change;
 mod cleaner;
 mod debloat;
 mod disk_health;
@@ -42,6 +48,9 @@ use std::sync::Arc;
 use crate::registry::{RegistryError, ToolRegistry};
 use crate::tool::{Tier, ToolSpec};
 
+pub use change::{
+    LiveActions, SystemActions, SystemChangeEnv, register_changes, register_changes_with,
+};
 pub use cleaner::CleanerScan;
 pub use debloat::DebloatState;
 pub use disk_health::DiskHealthTool;

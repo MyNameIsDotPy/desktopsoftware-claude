@@ -10,6 +10,8 @@ description = "Process list, priorities and Windows services for the Monitor pag
 
 [dependencies]
 serde.workspace = true
+# service-backups.json (service_backups.rs).
+serde_json.workspace = true
 sysinfo = "0.40"
 
 [target.'cfg(windows)'.dependencies]
