@@ -466,6 +466,39 @@ fn defaults_never_panic() {
     assert!(p.roots().iter().all(|r| r.access == Access::ReadWrite));
 }
 
+#[test]
+fn write_rechecks_the_root_after_a_junction_appears_above_it() {
+    let mut base = TempRoot::new("later");
+    std::fs::create_dir_all(base.join(r"a\root")).unwrap();
+    let root = base.join(r"a\root");
+    let p = PathPolicy::for_tests(vec![Root {
+        path: root.clone(),
+        access: Access::ReadWrite,
+    }])
+    .unwrap();
+    assert!(p.check_write(&root.join("x.txt")).is_ok());
+    // Move the parent away and put a junction in its place: the root's
+    // path still works, but now through a link.
+    std::fs::rename(base.join("a"), base.join("moved")).unwrap();
+    let out = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(base.join("a"))
+        .arg(base.join("moved"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "mklink /J failed: {out:?}");
+    base.links.push(base.join("a"));
+    assert!(root.exists());
+    match p.check_write(&root.join("x.txt")) {
+        Err(PolicyError::Invalid { reason, .. }) => {
+            assert!(reason.contains("link or junction"), "{reason}");
+        }
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    // Reads rely on the check made when the root was added (ADR-008).
+    assert!(p.check_read(&root.join("x.txt")).is_ok());
+}
+
 /// Real attributes, except for the paths given fake ones (cloud
 /// placeholders cannot be made in a test).
 struct FakeAttributes(Vec<(PathBuf, win::FileInfo)>);

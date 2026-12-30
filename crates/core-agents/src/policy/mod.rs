@@ -45,7 +45,9 @@ use serde::{Deserialize, Serialize};
 
 pub use denied::DeniedList;
 use denied::Use;
-use win::{Attributes, System};
+#[cfg(test)]
+pub(crate) use win::{ATTR_DIRECTORY, ATTR_RECALL_ON_DATA_ACCESS, ATTR_REPARSE_POINT, FileInfo};
+pub(crate) use win::{Attributes, System};
 
 /// What agents may do inside a root.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -397,7 +399,7 @@ pub fn content_is_local(path: &Path) -> Result<bool, PolicyError> {
     content_is_local_with(path, &System)
 }
 
-fn content_is_local_with(path: &Path, fs: &dyn Attributes) -> Result<bool, PolicyError> {
+pub(crate) fn content_is_local_with(path: &Path, fs: &dyn Attributes) -> Result<bool, PolicyError> {
     match fs.info(path) {
         Ok(Some(info)) => Ok(info.content_is_local()),
         Ok(None) => Err(invalid(path, "it does not exist")),
@@ -619,6 +621,9 @@ impl PathPolicy {
             if below.is_empty() {
                 return Err(PolicyError::RootItself { path: resolved });
             }
+            // A link may have appeared above the root since it was added
+            // (ADR-008): writes re-check where the root really is.
+            check_final_path(&root.path)?;
         }
         Ok(resolved)
     }
@@ -632,8 +637,9 @@ impl PathPolicy {
     /// Checks that agents may change `path`: everything
     /// [`check_read`](Self::check_read) checks, plus the root is
     /// [`Access::ReadWrite`], the path is not the root itself and not in a
-    /// git repository's internals. The path need not exist yet. Returns the
-    /// normalised path the tool must use.
+    /// git repository's internals, and the root is still where it was (no
+    /// link has appeared above it since it was added). The path need not
+    /// exist yet. Returns the normalised path the tool must use.
     pub fn check_write(&self, path: &Path) -> Result<PathBuf, PolicyError> {
         self.check(path, Use::Write, &System)
     }

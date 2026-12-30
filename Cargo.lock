@@ -570,6 +570,7 @@ dependencies = [
 name = "core-agents"
 version = "1.6.0"
 dependencies = [
+ "blake3",
  "core-cleaner",
  "core-debloat",
  "core-files",

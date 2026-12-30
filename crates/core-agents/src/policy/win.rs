@@ -14,15 +14,15 @@
 use std::path::{Path, PathBuf};
 
 /// `FILE_ATTRIBUTE_DIRECTORY`.
-pub(super) const ATTR_DIRECTORY: u32 = 0x10;
+pub(crate) const ATTR_DIRECTORY: u32 = 0x10;
 /// `FILE_ATTRIBUTE_REPARSE_POINT`.
-pub(super) const ATTR_REPARSE_POINT: u32 = 0x400;
+pub(crate) const ATTR_REPARSE_POINT: u32 = 0x400;
 /// `FILE_ATTRIBUTE_OFFLINE`.
-pub(super) const ATTR_OFFLINE: u32 = 0x1000;
+pub(crate) const ATTR_OFFLINE: u32 = 0x1000;
 /// `FILE_ATTRIBUTE_RECALL_ON_OPEN`.
-pub(super) const ATTR_RECALL_ON_OPEN: u32 = 0x4_0000;
+pub(crate) const ATTR_RECALL_ON_OPEN: u32 = 0x4_0000;
 /// `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`.
-pub(super) const ATTR_RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+pub(crate) const ATTR_RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
 
 /// `IO_REPARSE_TAG_CLOUD`; the family `IO_REPARSE_TAG_CLOUD_1` to `_F`
 /// differs only in bits 12-15 (`IO_REPARSE_TAG_CLOUD_MASK` = 0xF000).
@@ -31,13 +31,13 @@ const REPARSE_TAG_CLOUD_MASK: u32 = 0x0000_F000;
 
 /// Whether a reparse tag is a cloud file placeholder (OneDrive and other
 /// Cloud Files API providers). Those are files and folders, not links.
-pub(super) fn is_cloud_tag(tag: u32) -> bool {
+pub(crate) fn is_cloud_tag(tag: u32) -> bool {
     tag & !REPARSE_TAG_CLOUD_MASK == REPARSE_TAG_CLOUD
 }
 
 /// The attributes of one path, as a directory listing reports them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct FileInfo {
+pub(crate) struct FileInfo {
     /// `FILE_ATTRIBUTE_*` bits.
     pub attributes: u32,
     /// The reparse tag when [`ATTR_REPARSE_POINT`] is set, else 0.
@@ -46,31 +46,36 @@ pub(super) struct FileInfo {
 
 impl FileInfo {
     /// A folder.
-    pub(super) fn is_dir(self) -> bool {
+    pub(crate) fn is_dir(self) -> bool {
         self.attributes & ATTR_DIRECTORY != 0
     }
 
     /// A link: a reparse point other than a cloud placeholder (symlink,
     /// junction, mount point, or any other tag).
-    pub(super) fn is_link(self) -> bool {
+    pub(crate) fn is_link(self) -> bool {
         self.attributes & ATTR_REPARSE_POINT != 0 && !is_cloud_tag(self.reparse_tag)
     }
 
+    /// A cloud placeholder (OneDrive), downloaded or not.
+    pub(crate) fn is_cloud(self) -> bool {
+        self.attributes & ATTR_REPARSE_POINT != 0 && is_cloud_tag(self.reparse_tag)
+    }
+
     /// Whether reading the content would need a download first.
-    pub(super) fn content_is_local(self) -> bool {
+    pub(crate) fn content_is_local(self) -> bool {
         self.attributes & (ATTR_RECALL_ON_DATA_ACCESS | ATTR_RECALL_ON_OPEN | ATTR_OFFLINE) == 0
     }
 }
 
 /// Where the policy reads attributes from; tests substitute values that
 /// cannot be made for real (cloud placeholders).
-pub(super) trait Attributes {
+pub(crate) trait Attributes {
     /// The attributes of `path`, `None` if it does not exist.
     fn info(&self, path: &Path) -> std::io::Result<Option<FileInfo>>;
 }
 
 /// The real file system.
-pub(super) struct System;
+pub(crate) struct System;
 
 impl Attributes for System {
     fn info(&self, path: &Path) -> std::io::Result<Option<FileInfo>> {
