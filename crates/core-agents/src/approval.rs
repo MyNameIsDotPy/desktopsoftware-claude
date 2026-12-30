@@ -38,6 +38,9 @@ pub const CANCEL_POLL: Duration = Duration::from_millis(100);
 /// The actor recorded for decisions the engine makes itself (expiry).
 pub const SYSTEM_ACTOR: &str = "system";
 
+/// The reason a plan is denied when the run waiting for it is stopped.
+pub const RUN_STOPPED: &str = "The run that asked for it was stopped.";
+
 /// How long a submitting call waits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaitMode {
@@ -71,7 +74,8 @@ pub enum Submission {
     StillPending { plan_id: PlanId },
     /// Queue mode: stored as Pending, nobody waits.
     Queued { plan_id: PlanId },
-    /// The run was stopped while waiting; the plan stays Pending.
+    /// The run was stopped while waiting; the plan was denied with
+    /// [`RUN_STOPPED`] (unless the user decided at the same moment).
     Cancelled { plan_id: PlanId },
 }
 
@@ -115,6 +119,14 @@ impl Default for QueueTiming {
             cancel_poll: CANCEL_POLL,
         }
     }
+}
+
+/// Why a plan could not be denied.
+enum DenyError {
+    /// It was already decided (lost a race).
+    Decided(ToolError),
+    /// Anything else.
+    Other(ToolError),
 }
 
 /// A decision handed to a waiting call.
@@ -211,6 +223,19 @@ impl ApprovalQueue {
             let elapsed = started.elapsed();
             if cancel.load(Ordering::Relaxed) {
                 waiters.remove(&plan_id);
+                drop(waiters);
+                // The agent that would use the result is gone: approving the
+                // stale request later would be a trap. Lost to a decision made
+                // at the same moment, the decision stands.
+                match self.decide_denied(
+                    &plan_id,
+                    &plan.source.actor(),
+                    Some(RUN_STOPPED),
+                    AuditOutcome::Cancelled,
+                ) {
+                    Ok(_) | Err(DenyError::Decided(_)) => {}
+                    Err(DenyError::Other(err)) => return Err(err),
+                }
                 return Ok(Submission::Cancelled { plan_id });
             }
             if elapsed >= wait {
@@ -271,7 +296,8 @@ impl ApprovalQueue {
 
     /// Allows the pending plan `plan_id` as user `by`. `hash` must be the
     /// hash of the plan the user was shown (ADR-004); otherwise nothing is
-    /// approved.
+    /// approved. For the user's UI only, like [`ApprovalQueue::deny`]: never
+    /// reachable from an agent.
     pub fn approve(&self, plan_id: &PlanId, hash: &str, by: &str) -> Result<Approval, ToolError> {
         let record = self.pending_plan(plan_id)?;
         if record.plan.hash != hash {
@@ -312,10 +338,21 @@ impl ApprovalQueue {
         by: &str,
         reason: Option<&str>,
     ) -> Result<PlanRecord, ToolError> {
-        let current = self
-            .store
-            .get_plan(plan_id)?
-            .ok_or_else(|| ToolError::NotFound(format!("The plan {plan_id}")))?;
+        self.decide_denied(plan_id, by, reason, AuditOutcome::Denied)
+            .map_err(|err| match err {
+                DenyError::Decided(err) | DenyError::Other(err) => err,
+            })
+    }
+
+    /// Moves a pending plan to Denied, audits it with `outcome` and wakes
+    /// its waiter.
+    fn decide_denied(
+        &self,
+        plan_id: &PlanId,
+        by: &str,
+        reason: Option<&str>,
+        outcome: AuditOutcome,
+    ) -> Result<PlanRecord, DenyError> {
         let update = PlanUpdate {
             at_ms: (self.clock)(),
             decided_by: Some(by.to_string()),
@@ -325,16 +362,20 @@ impl ApprovalQueue {
         let record = self
             .store
             .transition_plan(plan_id, &[PlanState::Pending], PlanState::Denied, &update)
-            .map_err(decided_elsewhere)?;
+            .map_err(|err| match err {
+                StoreError::WrongState { .. } => DenyError::Decided(decided_elsewhere(err)),
+                StoreError::NotFound(what) => DenyError::Other(ToolError::NotFound(what)),
+                other => DenyError::Other(other.into()),
+            })?;
         let detail = match reason {
-            Some(reason) => format!("Denied plan {plan_id}: {} ({reason})", current.plan.summary),
-            None => format!("Denied plan {plan_id}: {}", current.plan.summary),
+            Some(reason) => format!("Denied plan {plan_id}: {} ({reason})", record.plan.summary),
+            None => format!("Denied plan {plan_id}: {}", record.plan.summary),
         };
         self.audit.record(
             &operation(&record.plan.tool),
             by,
             false,
-            AuditOutcome::Denied,
+            outcome,
             record.plan.risk(),
             detail,
         );

@@ -5,15 +5,15 @@
 //! with fake tools and step handlers that write only to a fresh temp folder.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use super::*;
-use crate::approval::{QueueTiming, WaitMode};
-use crate::exec::{ElevatedRunner, NO_ELEVATION, StepStatus};
+use crate::approval::{QueueTiming, RUN_STOPPED, WaitMode};
+use crate::exec::{ElevatedRunner, ElevatedSession, NO_ELEVATION, RECOVERY_ACTOR, StepStatus};
 use crate::fingerprint::Fingerprint;
 use crate::plan::{PLAN_TTL_MS, PlanDraft, Step, Undoable};
 use crate::step::StepHandler;
@@ -90,18 +90,23 @@ impl StepHandler for FakeStep {
         self.write(step)
     }
     fn undo(&self, _ctx: &ToolCtx, _step: &Step, journal: &Value) -> Result<(), ToolError> {
-        let path = PathBuf::from(journal["path"].as_str().unwrap());
-        let now = std::fs::read_to_string(&path).unwrap_or_default();
-        if now != journal["text"].as_str().unwrap() {
-            return Err(ToolError::Failed(format!(
-                "{} was changed since the step ran.",
-                name_of(&path)
-            )));
-        }
-        std::fs::remove_file(&path).map_err(|e| ToolError::io(&path, &e))?;
-        push(&self.log, format!("undo {}", name_of(&path)));
-        Ok(())
+        undo_write(&self.log, journal)
     }
+}
+
+/// Removes the file a write step made, if it is still as written.
+fn undo_write(log: &Log, journal: &Value) -> Result<(), ToolError> {
+    let path = PathBuf::from(journal["path"].as_str().unwrap());
+    let now = std::fs::read_to_string(&path).unwrap_or_default();
+    if now != journal["text"].as_str().unwrap() {
+        return Err(ToolError::Failed(format!(
+            "{} was changed since the step ran.",
+            name_of(&path)
+        )));
+    }
+    std::fs::remove_file(&path).map_err(|e| ToolError::io(&path, &e))?;
+    push(log, format!("undo {}", name_of(&path)));
+    Ok(())
 }
 
 /// A Change tool whose args list the steps: `[{kind, path, text}]`.
@@ -174,24 +179,64 @@ fn spec(name: &str, tier: Tier, needs_admin: bool) -> ToolSpec {
     }
 }
 
-/// Runs admin steps in-process, for the test that a runner is used.
+/// A stand-in for the elevated helper: counts sessions, runs admin steps
+/// in-process, and can refuse to open (a declined prompt).
 struct FakeElevated {
-    inner: FakeStep,
+    log: Log,
+    opens: AtomicUsize,
+    closes: Arc<AtomicUsize>,
+    refuse: bool,
+}
+
+impl FakeElevated {
+    fn new(log: &Log, refuse: bool) -> Arc<Self> {
+        Arc::new(Self {
+            log: log.clone(),
+            opens: AtomicUsize::new(0),
+            closes: Arc::new(AtomicUsize::new(0)),
+            refuse,
+        })
+    }
+}
+
+struct FakeSession {
+    step: FakeStep,
+    closes: Arc<AtomicUsize>,
+}
+
+impl Drop for FakeSession {
+    fn drop(&mut self) {
+        self.closes.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 impl ElevatedRunner for FakeElevated {
-    fn run(&self, _ctx: &ToolCtx, _plan: &Plan, step: &Step) -> Result<Value, ToolError> {
-        push(&self.inner.log, "elevated".into());
-        self.inner.write(step)
+    fn open(&self, _plan: &Plan) -> Result<Box<dyn ElevatedSession>, ToolError> {
+        if self.refuse {
+            return Err(ToolError::Failed(
+                "The administrator prompt was declined.".into(),
+            ));
+        }
+        self.opens.fetch_add(1, Ordering::SeqCst);
+        push(&self.log, "open".into());
+        Ok(Box::new(FakeSession {
+            step: FakeStep {
+                kind: "test.admin",
+                log: self.log.clone(),
+            },
+            closes: self.closes.clone(),
+        }))
     }
-    fn undo(
-        &self,
-        ctx: &ToolCtx,
-        _plan: &Plan,
-        step: &Step,
-        journal: &Value,
-    ) -> Result<(), ToolError> {
-        self.inner.undo(ctx, step, journal)
+}
+
+impl ElevatedSession for FakeSession {
+    fn run_step(&mut self, step: &Step) -> Result<Value, ToolError> {
+        push(&self.step.log, "elevated".into());
+        self.step.write(step)
+    }
+    fn undo_step(&mut self, _step: &Step, journal: &Value) -> Result<(), ToolError> {
+        push(&self.step.log, "elevated".into());
+        undo_write(&self.step.log, journal)
     }
 }
 
@@ -202,6 +247,7 @@ struct Harness {
     log: Log,
     now: Arc<AtomicI64>,
     dir: TempDir,
+    elevated: Option<Arc<FakeElevated>>,
 }
 
 fn harness() -> Harness {
@@ -250,13 +296,10 @@ fn harness_with(elevated: Option<bool>) -> Harness {
         progress_every: Duration::from_millis(30),
         cancel_poll: Duration::from_millis(5),
     };
-    if elevated == Some(true) {
-        parts.elevated = Arc::new(FakeElevated {
-            inner: FakeStep {
-                kind: "test.admin",
-                log: log.clone(),
-            },
-        });
+    // `Some(refuse)`: a fake helper that opens (or declines) sessions.
+    let elevated = elevated.map(|refuse| FakeElevated::new(&log, refuse));
+    if let Some(fake) = &elevated {
+        parts.elevated = fake.clone();
     }
     Harness {
         engine: Arc::new(Engine::new(parts)),
@@ -265,6 +308,7 @@ fn harness_with(elevated: Option<bool>) -> Harness {
         log,
         now,
         dir: TempDir::new(),
+        elevated,
     }
 }
 
@@ -725,6 +769,20 @@ fn a_step_started_before_a_crash_shows_as_unsure_and_is_never_undone() {
     assert_eq!(history.entries[0].steps[0].describe, "Write a.txt");
 
     assert_eq!(h.engine.recover_interrupted().unwrap(), vec![id.clone()]);
+    let audit = h.audit.entries();
+    let recovery = audit.last().unwrap();
+    assert_eq!(recovery.actor, RECOVERY_ACTOR);
+    assert_eq!(recovery.outcome, AuditOutcome::Failure);
+    assert_eq!(recovery.operation, "agents.test_change");
+    assert!(
+        recovery.detail.ends_with("check step 1: Write a.txt."),
+        "{}",
+        recovery.detail
+    );
+    // Only the step descriptions name what was touched.
+    assert!(!recovery.detail.contains(&*h.dir.0.to_string_lossy()));
+    // Nothing more to recover.
+    assert!(h.engine.recover_interrupted().unwrap().is_empty());
     let after = h.engine.history(10).unwrap();
     assert_eq!(after.entries[0].record.state, PlanState::Failed);
     assert_eq!(after.entries[0].steps[0].status, StepStatus::Unsure);
@@ -849,16 +907,88 @@ fn an_admin_step_fails_readably_without_the_elevated_helper() {
 }
 
 #[test]
-fn an_admin_step_goes_through_the_elevated_runner() {
-    let h = harness_with(Some(true));
-    let record = h.queue("test_admin", &[("admin", "a.txt")]);
+fn admin_steps_share_one_elevated_session_and_others_run_in_process() {
+    let h = harness_with(Some(false));
+    let record = h.queue(
+        "test_admin",
+        &[("admin", "a.txt"), ("write", "b.txt"), ("admin", "c.txt")],
+    );
     let report = h.approve(&record);
     assert_eq!(report.state, PlanState::Done);
-    assert_eq!(h.log(), ["elevated", "run a.txt"]);
+    assert_eq!(
+        h.log(),
+        [
+            "open",
+            "elevated",
+            "run a.txt",
+            "run b.txt",
+            "elevated",
+            "run c.txt"
+        ]
+    );
+    let fake = h.elevated.as_ref().unwrap();
+    assert_eq!(fake.opens.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        fake.closes.load(Ordering::SeqCst),
+        1,
+        "closed when the plan ended"
+    );
+
+    // Undoing the plan opens one more session, for the admin steps only.
+    let undo = h.engine.undo_plan(&record.plan.id, USER_ACTOR).unwrap();
+    assert_eq!(undo.undone, [2, 1, 0]);
+    assert_eq!(fake.opens.load(Ordering::SeqCst), 2);
+    assert_eq!(fake.closes.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        h.log()[6..],
+        [
+            "open",
+            "elevated",
+            "undo c.txt",
+            "undo b.txt",
+            "elevated",
+            "undo a.txt"
+        ]
+    );
 }
 
 #[test]
-fn cancelling_the_run_stops_the_wait_and_leaves_the_plan_pending() {
+fn a_plan_without_admin_steps_opens_no_session() {
+    let h = harness_with(Some(false));
+    let record = h.queue("test_change", &[("write", "a.txt"), ("write", "b.txt")]);
+    assert_eq!(h.approve(&record).state, PlanState::Done);
+    assert_eq!(h.elevated.as_ref().unwrap().opens.load(Ordering::SeqCst), 0);
+    h.engine.undo_plan(&record.plan.id, USER_ACTOR).unwrap();
+    assert_eq!(h.elevated.as_ref().unwrap().opens.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_declined_session_fails_the_plan_at_that_step() {
+    let h = harness_with(Some(true));
+    let record = h.queue(
+        "test_admin",
+        &[("write", "a.txt"), ("admin", "b.txt"), ("admin", "c.txt")],
+    );
+    let report = h.approve(&record);
+    assert_eq!(report.state, PlanState::Failed);
+    assert_eq!(
+        statuses(&report.steps),
+        [StepStatus::Done, StepStatus::Failed, StepStatus::NotRun]
+    );
+    assert_eq!(
+        report.error.as_deref(),
+        Some("The administrator prompt was declined.")
+    );
+    assert_eq!(h.log(), ["run a.txt"]);
+    assert!(h.path("a.txt").exists());
+    assert_eq!(
+        h.journal(&record.plan.id),
+        [JournalState::Done, JournalState::Failed]
+    );
+}
+
+#[test]
+fn stopping_a_waiting_run_denies_its_plan() {
     let h = harness();
     let ctx = h.ctx();
     let cancel = ctx.cancel.clone();
@@ -866,10 +996,51 @@ fn cancelling_the_run_stops_the_wait_and_leaves_the_plan_pending() {
     let id = h.wait_for_pending(1)[0].plan.id.clone();
     cancel.store(true, Ordering::SeqCst);
     let plan = plan_outcome(waiting.join().unwrap());
-    assert_eq!(plan.state, PlanState::Pending);
+    assert_eq!(plan.state, PlanState::Denied);
     assert!(plan.summary.contains("stopped"), "{}", plan.summary);
-    assert_eq!(h.record(&id).state, PlanState::Pending);
+
+    let record = h.record(&id);
+    assert_eq!(record.state, PlanState::Denied);
+    assert_eq!(record.decided_by.as_deref(), Some("mcp:test"));
+    assert_eq!(record.result, Some(json!({ "reason": RUN_STOPPED })));
+    let audit = h.audit.entries();
+    assert_eq!(audit.len(), 1);
+    assert_eq!(audit[0].outcome, AuditOutcome::Cancelled);
+    assert_eq!(audit[0].actor, "mcp:test");
+    assert!(audit[0].detail.contains(RUN_STOPPED));
+    // The stale request can no longer be allowed.
+    assert!(
+        h.engine
+            .approve(&id, &record.plan.hash, USER_ACTOR)
+            .is_err()
+    );
     assert!(h.log().is_empty());
+}
+
+#[test]
+fn stopping_a_run_leaves_its_queued_plans_waiting() {
+    let h = harness();
+    let ctx = h.ctx();
+    let outcome = h
+        .engine
+        .call_tool(
+            &ctx,
+            "test_change",
+            h.args(&[("write", "a.txt")]),
+            WaitMode::Queue,
+            &mut |_| {},
+        )
+        .unwrap();
+    let CallOutcome::Plan(plan) = outcome else {
+        panic!()
+    };
+    ctx.cancel.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(30));
+    let record = h.record(&plan.plan_id);
+    assert_eq!(record.state, PlanState::Pending);
+    assert!(h.audit.entries().is_empty());
+    // It can still be allowed later.
+    assert_eq!(h.approve(&record).state, PlanState::Done);
 }
 
 #[test]

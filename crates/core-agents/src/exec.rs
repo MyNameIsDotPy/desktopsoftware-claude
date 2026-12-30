@@ -11,8 +11,9 @@
 //!    since you approved it: `<path>`");
 //! 3. finds the step's [`StepHandler`](crate::StepHandler) (an unknown kind fails);
 //! 4. writes the journal row `started` **before** the step runs;
-//! 5. runs it, in the [`ElevatedRunner`] when the handler says it needs
-//!    administrator rights, else in-process;
+//! 5. runs it: in the plan's [`ElevatedSession`] when the handler says it
+//!    needs administrator rights (opened on the first such step, one prompt
+//!    per plan, closed when the plan ends), else in-process;
 //! 6. marks the row `done` with the returned undo data, or `failed`.
 //!
 //! The first failure stops the plan (Failed); later steps never run, the
@@ -44,24 +45,37 @@ use crate::registry::ToolRegistry;
 use crate::store::{AgentStore, JournalState, PlanRecord, PlanState, PlanUpdate, StoreError};
 use crate::tool::ToolCtx;
 
-/// Runs steps that need administrator rights, in the elevated helper
-/// (ADR-007, task T1.14). The executor has already written the journal row;
-/// the runner only performs (or undoes) the step and returns its undo data.
+/// Starts the elevated helper for one plan (ADR-007, task T1.14): one
+/// administrator prompt per plan, not per step.
+///
+/// The executor opens a session lazily, on the first step of a plan that
+/// needs administrator rights, reuses it for that plan's later admin steps
+/// and drops it when the plan ends. Steps that do not need administrator
+/// rights never go to the helper (least privilege). The executor writes
+/// every journal row itself; a session only performs (or undoes) steps.
 pub trait ElevatedRunner: Send + Sync {
-    /// Performs one step of an approved plan with administrator rights.
-    fn run(&self, ctx: &ToolCtx, plan: &Plan, step: &Step) -> Result<serde_json::Value, ToolError>;
-
-    /// Undoes one step with administrator rights, from its journal data.
-    fn undo(
-        &self,
-        ctx: &ToolCtx,
-        plan: &Plan,
-        step: &Step,
-        journal: &serde_json::Value,
-    ) -> Result<(), ToolError>;
+    /// Starts the helper for `plan` (this is where the user sees the
+    /// administrator prompt). A refused prompt or a missing helper is a
+    /// readable error; the plan then fails at the step that needed it.
+    fn open(&self, plan: &Plan) -> Result<Box<dyn ElevatedSession>, ToolError>;
 }
 
-/// The stand-in until the elevated helper exists: every admin step fails
+/// The elevated helper, open for one plan. Dropping it closes the helper.
+pub trait ElevatedSession {
+    /// Performs one step of the plan with administrator rights; returns its
+    /// undo data.
+    fn run_step(&mut self, step: &Step) -> Result<serde_json::Value, ToolError>;
+
+    /// Undoes one step of the plan with administrator rights, from its
+    /// journal data. Must refuse if the target is no longer as the step
+    /// left it.
+    fn undo_step(&mut self, step: &Step, journal: &serde_json::Value) -> Result<(), ToolError>;
+}
+
+/// The audit actor of [`Executor::recover_interrupted`].
+pub const RECOVERY_ACTOR: &str = "app";
+
+/// The stand-in until the elevated helper exists: opening a session fails
 /// with a readable reason.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoElevation;
@@ -71,17 +85,36 @@ pub const NO_ELEVATION: &str =
     "This step needs administrator rights, and the elevated helper is not available yet.";
 
 impl ElevatedRunner for NoElevation {
-    fn run(&self, _: &ToolCtx, _: &Plan, _: &Step) -> Result<serde_json::Value, ToolError> {
+    fn open(&self, _: &Plan) -> Result<Box<dyn ElevatedSession>, ToolError> {
         Err(ToolError::Failed(NO_ELEVATION.into()))
     }
-    fn undo(
-        &self,
-        _: &ToolCtx,
-        _: &Plan,
-        _: &Step,
-        _: &serde_json::Value,
-    ) -> Result<(), ToolError> {
-        Err(ToolError::Failed(NO_ELEVATION.into()))
+}
+
+/// The plan's elevated session, opened on first use.
+pub(crate) struct LazySession<'a> {
+    runner: &'a dyn ElevatedRunner,
+    plan: &'a Plan,
+    session: Option<Box<dyn ElevatedSession>>,
+}
+
+impl<'a> LazySession<'a> {
+    pub(crate) fn new(runner: &'a dyn ElevatedRunner, plan: &'a Plan) -> Self {
+        Self {
+            runner,
+            plan,
+            session: None,
+        }
+    }
+
+    /// The open session, opening it now if this is the first admin step.
+    pub(crate) fn get(&mut self) -> Result<&mut dyn ElevatedSession, ToolError> {
+        if self.session.is_none() {
+            self.session = Some(self.runner.open(self.plan)?);
+        }
+        match self.session.as_deref_mut() {
+            Some(session) => Ok(session),
+            None => Err(ToolError::Failed(NO_ELEVATION.into())),
+        }
     }
 }
 
@@ -247,6 +280,8 @@ impl Executor {
             .collect();
 
         let checks = fingerprint_schedule(plan);
+        // Opened on the first admin step, closed when it drops below.
+        let mut elevated = LazySession::new(self.elevated.as_ref(), plan);
         let mut failure: Option<ToolError> = None;
         for (i, step) in plan.steps.iter().enumerate() {
             if ctx.is_cancelled() {
@@ -260,7 +295,7 @@ impl Executor {
                 )));
                 break;
             }
-            match self.run_step(ctx, plan, step) {
+            match self.run_step(ctx, plan, step, &mut elevated) {
                 Ok(()) => steps[i].status = StepStatus::Done,
                 Err(err) => {
                     steps[i].status = StepStatus::Failed;
@@ -270,6 +305,8 @@ impl Executor {
                 }
             }
         }
+        // The helper closes before the plan is reported finished.
+        drop(elevated);
 
         let ran = steps
             .iter()
@@ -322,8 +359,15 @@ impl Executor {
         })
     }
 
-    /// Journals and runs one step.
-    fn run_step(&self, ctx: &ToolCtx, plan: &Plan, step: &Step) -> Result<(), ToolError> {
+    /// Journals and runs one step: in the plan's elevated session if the
+    /// handler says it needs administrator rights, in-process otherwise.
+    fn run_step(
+        &self,
+        ctx: &ToolCtx,
+        plan: &Plan,
+        step: &Step,
+        elevated: &mut LazySession<'_>,
+    ) -> Result<(), ToolError> {
         let handler = self.registry.step_handler(&step.kind).ok_or_else(|| {
             ToolError::Failed(format!("No handler runs steps of kind \"{}\".", step.kind))
         })?;
@@ -339,7 +383,7 @@ impl Executor {
         self.events.step_started(&plan.id, step.index);
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             if admin {
-                self.elevated.run(ctx, plan, step)
+                elevated.get()?.run_step(step)
             } else {
                 handler.run(ctx, step)
             }
@@ -388,20 +432,44 @@ impl Executor {
                 ),
                 ..PlanUpdate::default()
             };
-            if self
-                .store
-                .transition_plan(
-                    &record.plan.id,
-                    &[PlanState::Executing],
-                    PlanState::Failed,
-                    &update,
+            let Ok(failed) = self.store.transition_plan(
+                &record.plan.id,
+                &[PlanState::Executing],
+                PlanState::Failed,
+                &update,
+            ) else {
+                continue;
+            };
+            let plan = &failed.plan;
+            let unsure: Vec<String> = self
+                .step_reports(&failed)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|s| s.status == StepStatus::Unsure)
+                .map(|s| format!("step {}: {}", s.index + 1, s.describe))
+                .collect();
+            let detail = if unsure.is_empty() {
+                format!(
+                    "The app stopped while plan {} ran; no step was in progress.",
+                    plan.id
                 )
-                .is_ok()
-            {
-                self.events
-                    .plan_finished(&record.plan.id, PlanState::Failed);
-                recovered.push(record.plan.id);
-            }
+            } else {
+                format!(
+                    "The app stopped while plan {} ran; check {}.",
+                    plan.id,
+                    unsure.join("; ")
+                )
+            };
+            self.audit.record(
+                &operation(&plan.tool),
+                RECOVERY_ACTOR,
+                plan.needs_admin,
+                AuditOutcome::Failure,
+                plan.risk(),
+                detail,
+            );
+            self.events.plan_finished(&plan.id, PlanState::Failed);
+            recovered.push(failed.plan.id);
         }
         Ok(recovered)
     }

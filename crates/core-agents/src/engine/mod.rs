@@ -308,11 +308,17 @@ impl Engine {
                 format!("Queued as plan {plan_id} for the user to review."),
             ),
             Submission::Cancelled { .. } => (
-                PlanState::Pending,
-                format!("The run was stopped; plan {plan_id} still waits in Pending."),
+                PlanState::Denied,
+                format!("The run was stopped, so plan {plan_id} was denied."),
             ),
         };
         let record = self.executor.plan(&plan_id)?;
+        // A stopped run's plan is denied unless the user decided at that very
+        // moment; report what the store says.
+        let state = match submission {
+            Submission::Cancelled { .. } => record.state,
+            _ => state,
+        };
         Ok(CallOutcome::Plan(PlanOutcome {
             plan_id,
             state,
@@ -325,6 +331,10 @@ impl Engine {
     /// Allows a pending plan as `by` (normally [`USER_ACTOR`]); `hash` is the
     /// hash of the plan the user was shown. If a tool call waits for it, that
     /// call runs it; otherwise it runs here.
+    ///
+    /// **For the user's UI only.** This must never be reachable from an agent
+    /// (no MCP tool, no runner path may call it; task T1.9 enforces that MCP
+    /// exposes no approve path): the user's decision is the safety control.
     pub fn approve(
         &self,
         plan_id: &PlanId,
@@ -342,6 +352,9 @@ impl Engine {
     }
 
     /// Refuses a pending plan as `by`.
+    ///
+    /// **For the user's UI only**; never reachable from an agent (see
+    /// [`Engine::approve`]).
     pub fn deny(
         &self,
         plan_id: &PlanId,
@@ -360,6 +373,9 @@ impl Engine {
     }
 
     /// Undoes every undoable done step of a plan, last first, as `by`.
+    ///
+    /// **For the user's UI only**; never reachable from an agent (see
+    /// [`Engine::approve`]).
     pub fn undo_plan(&self, plan_id: &PlanId, by: &str) -> Result<UndoReport, ToolError> {
         let record = self.executor.plan(plan_id)?;
         let ctx = self.app_ctx(record.plan.source);
@@ -367,6 +383,9 @@ impl Engine {
     }
 
     /// Undoes one step of a plan, as `by`.
+    ///
+    /// **For the user's UI only**; never reachable from an agent (see
+    /// [`Engine::approve`]).
     pub fn undo_step(
         &self,
         plan_id: &PlanId,

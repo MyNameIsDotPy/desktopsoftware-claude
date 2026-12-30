@@ -18,7 +18,8 @@ parallel without editing a shared enum:
   approval.rs     ApprovalQueue: submit (wait or queue), approve by hash, deny,
                   expire
   exec.rs         Executor: runs approved plans step by step (fingerprints,
-                  journal first), ElevatedRunner seam, StepStatus
+                  journal first), ElevatedRunner/ElevatedSession seam (one admin
+                  session per plan), StepStatus
   journal.rs      history view (Unsure after a crash) and undo of a plan or step
   engine/         Engine facade, EngineEvents and AuditSink seams (see
                   engine/README.txt)

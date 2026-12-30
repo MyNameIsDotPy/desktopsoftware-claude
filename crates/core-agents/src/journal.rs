@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine::{AuditOutcome, operation};
 use crate::error::ToolError;
-use crate::exec::{Executor, StepReport, StepStatus};
+use crate::exec::{Executor, LazySession, StepReport, StepStatus};
 use crate::ids::PlanId;
 use crate::store::{JournalEntry, JournalState, PlanRecord, PlanState};
 use crate::tool::ToolCtx;
@@ -169,7 +169,8 @@ impl Executor {
         let row = rows
             .get(index as usize)
             .ok_or_else(|| ToolError::NotFound(format!("Step {} of the plan", index + 1)))?;
-        self.undo_one(ctx, &record, index, row.as_ref(), by)?;
+        let mut elevated = LazySession::new(self.elevated.as_ref(), &record.plan);
+        self.undo_one(ctx, &record, index, row.as_ref(), by, &mut elevated)?;
         Ok(UndoReport {
             undone: vec![index],
             skipped: Vec::new(),
@@ -189,6 +190,8 @@ impl Executor {
         let record = self.undoable_plan(plan_id)?;
         let rows = latest_rows(self.store.list_journal(plan_id)?, record.plan.steps.len());
         let mut report = UndoReport::default();
+        // One administrator prompt for the whole undo, and only if needed.
+        let mut elevated = LazySession::new(self.elevated.as_ref(), &record.plan);
         for (step, row) in record.plan.steps.iter().zip(&rows).rev() {
             let Some(row) = row else { continue };
             if row.state != JournalState::Done {
@@ -198,7 +201,8 @@ impl Executor {
                 report.skipped.push(step.index);
                 continue;
             }
-            if let Err(err) = self.undo_one(ctx, &record, step.index, Some(row), by) {
+            if let Err(err) = self.undo_one(ctx, &record, step.index, Some(row), by, &mut elevated)
+            {
                 return Err(if report.undone.is_empty() {
                     err
                 } else {
@@ -226,6 +230,7 @@ impl Executor {
         index: u32,
         row: Option<&JournalEntry>,
         by: &str,
+        elevated: &mut LazySession<'_>,
     ) -> Result<(), ToolError> {
         let plan = &record.plan;
         let step = plan
@@ -266,7 +271,7 @@ impl Executor {
         let admin = handler.needs_admin(step);
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             if admin {
-                self.elevated.undo(ctx, plan, step, &row.data)
+                elevated.get()?.undo_step(step, &row.data)
             } else {
                 handler.undo(ctx, step, &row.data)
             }
