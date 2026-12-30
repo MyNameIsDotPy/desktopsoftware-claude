@@ -1,7 +1,7 @@
 // Copyright 2026 Tahsan Ahmed Rafat and contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! Strict argument parsing for the system tools.
+//! Strict argument parsing for the tools (`system`, `projects`, `shell`).
 //!
 //! Arguments come from a model and are untrusted: anything not in the
 //! tool's schema is refused with a readable sentence instead of being
@@ -16,7 +16,7 @@ const MAX_QUOTED: usize = 40;
 
 /// A tool's named arguments, checked against the names it accepts.
 #[derive(Debug)]
-pub(super) struct Args {
+pub(crate) struct Args {
     map: Map<String, Value>,
 }
 

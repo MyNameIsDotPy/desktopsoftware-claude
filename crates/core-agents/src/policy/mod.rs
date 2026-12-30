@@ -407,6 +407,49 @@ pub(crate) fn content_is_local_with(path: &Path, fs: &dyn Attributes) -> Result<
     }
 }
 
+/// Roots whose final-path check already passed during one tool call or one
+/// plan execution (see [`PathPolicy::check_write_cached`]). Checking where
+/// a root really is opens a handle each time; a plan of 5000 moves would
+/// do it tens of thousands of times. The cache is never kept across calls.
+#[derive(Debug, Default)]
+pub struct RootChecks {
+    verified: std::sync::Mutex<std::collections::HashSet<String>>,
+}
+
+impl RootChecks {
+    /// An empty cache.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn key(root: &Path) -> String {
+        root.to_string_lossy().to_lowercase()
+    }
+
+    fn set(&self) -> std::sync::MutexGuard<'_, std::collections::HashSet<String>> {
+        self.verified.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Whether `root`'s final path was checked.
+    pub fn contains(&self, root: &Path) -> bool {
+        self.set().contains(&Self::key(root))
+    }
+
+    fn insert(&self, root: &Path) {
+        self.set().insert(Self::key(root));
+    }
+
+    /// How many roots were checked.
+    pub fn len(&self) -> usize {
+        self.set().len()
+    }
+
+    /// Whether no root was checked yet.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
 /// The allowed folders and the checks every path argument goes through.
 ///
 /// The default policy has no roots, so it refuses every path.
@@ -587,6 +630,16 @@ impl PathPolicy {
     }
 
     fn check(&self, path: &Path, usage: Use, fs: &dyn Attributes) -> Result<PathBuf, PolicyError> {
+        self.check_with(path, usage, fs, None)
+    }
+
+    fn check_with(
+        &self,
+        path: &Path,
+        usage: Use,
+        fs: &dyn Attributes,
+        checks: Option<&RootChecks>,
+    ) -> Result<PathBuf, PolicyError> {
         let normalized = syntax_check(path)?;
         check_short_names(&normalized, fs)?;
         let root = self
@@ -622,10 +675,52 @@ impl PathPolicy {
                 return Err(PolicyError::RootItself { path: resolved });
             }
             // A link may have appeared above the root since it was added
-            // (ADR-008): writes re-check where the root really is.
-            check_final_path(&root.path)?;
+            // (ADR-008): writes re-check where the root really is, once per
+            // root within one tool call or plan execution when `checks` is
+            // given.
+            match checks {
+                Some(checks) if checks.contains(&root.path) => {}
+                Some(checks) => {
+                    check_final_path(&root.path)?;
+                    checks.insert(&root.path);
+                }
+                None => check_final_path(&root.path)?,
+            }
         }
         Ok(resolved)
+    }
+
+    /// Like [`check_write`](Self::check_write), but the root's final-path
+    /// check is made once per root and remembered in `checks`, which must
+    /// live no longer than one tool call or one plan execution
+    /// ([`ToolCtx`](crate::ToolCtx) holds one).
+    pub fn check_write_cached(
+        &self,
+        path: &Path,
+        checks: &RootChecks,
+    ) -> Result<PathBuf, PolicyError> {
+        self.check_with(path, Use::Write, &System, Some(checks))
+    }
+
+    /// Why `path` may not go along when the folder holding it is moved or
+    /// renamed as a whole (ADR-008, "Moving whole folders"), or `None`.
+    ///
+    /// `path` is an entry found by listing a folder that already passed
+    /// [`check_write`](Self::check_write), so it is normalised and inside a
+    /// root. Git internals, `.env*` files and links may go along; every
+    /// other always-denied location (secrets, AI tool and browser data,
+    /// `AppData`, password and key files, the app's own data) may not.
+    /// Only the names are looked at; nothing is opened or read.
+    pub fn carry_denied(&self, path: &Path) -> Option<String> {
+        let Some(root) = self
+            .roots
+            .iter()
+            .find(|root| core_cleaner::paths::is_within(path, &root.path))
+        else {
+            return Some("it is outside the folders agents may use".to_string());
+        };
+        let skip = normal_components(&root.path).len();
+        self.denied.reason(path, skip, Use::Carry)
     }
 
     /// Checks that agents may read `path` and returns the normalised path

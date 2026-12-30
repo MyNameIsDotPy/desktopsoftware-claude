@@ -88,6 +88,7 @@ fn record(app: &AppHandle, operation: &str, detail: &str, error: Option<&str>) {
     audit.record(
         operation,
         "end",
+        "user",
         Privilege::Standard,
         if error.is_none() {
             AuditOutcome::Success

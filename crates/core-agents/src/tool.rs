@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::ToolError;
 use crate::ids::RunId;
 use crate::plan::PlanDraft;
-use crate::policy::{PathPolicy, PolicyError};
+use crate::policy::{PathPolicy, PolicyError, RootChecks};
 
 /// How much a tool may do, which decides whether it needs approval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,6 +163,11 @@ pub struct ToolCtx {
     pub cancel: Arc<AtomicBool>,
     /// The time of the call, in milliseconds since the Unix epoch.
     pub now_ms: i64,
+    /// Roots whose final path [`check_write`](Self::check_write) already
+    /// checked during this call (clones share it). The executor starts each
+    /// plan execution with a fresh one ([`with_fresh_checks`](Self::with_fresh_checks)),
+    /// so nothing is remembered from planning, which may be minutes earlier.
+    pub root_checks: Arc<RootChecks>,
 }
 
 impl ToolCtx {
@@ -173,6 +178,16 @@ impl ToolCtx {
             policy,
             cancel: Arc::new(AtomicBool::new(false)),
             now_ms,
+            root_checks: Arc::new(RootChecks::new()),
+        }
+    }
+
+    /// The same context (source, policy, cancel flag) with an empty
+    /// root-check cache, for a new plan execution.
+    pub fn with_fresh_checks(&self) -> Self {
+        Self {
+            root_checks: Arc::new(RootChecks::new()),
+            ..self.clone()
         }
     }
 
@@ -195,9 +210,10 @@ impl ToolCtx {
         self.policy.check_read(path)
     }
 
-    /// Shortcut for [`PathPolicy::check_write`].
+    /// [`PathPolicy::check_write`], with the root's final-path check made
+    /// once per root for this context ([`PathPolicy::check_write_cached`]).
     pub fn check_write(&self, path: &std::path::Path) -> Result<PathBuf, PolicyError> {
-        self.policy.check_write(path)
+        self.policy.check_write_cached(path, &self.root_checks)
     }
 }
 
@@ -215,7 +231,8 @@ pub struct ToolResult {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "camelCase")]
 pub enum ToolOutcome {
-    /// A Read tool's answer.
+    /// A Read tool's answer, or a Change or Command tool saying there is
+    /// nothing to do (ADR-005a); nothing was changed.
     Done(ToolResult),
     /// A Change or Command tool's proposal; nothing was changed yet.
     Plan(PlanDraft),
@@ -288,5 +305,37 @@ mod tests {
         assert!(ctx.check_cancelled().is_ok());
         ctx.cancel.store(true, Ordering::Relaxed);
         assert_eq!(ctx.check_cancelled(), Err(ToolError::Cancelled));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn root_checks_last_one_context() {
+        use crate::policy::{Access, Root};
+        let dir = std::env::temp_dir().join(format!(
+            "core-agents-rootchecks-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = std::fs::canonicalize(&dir).unwrap();
+        let dir = PathBuf::from(dir.to_string_lossy().trim_start_matches(r"\\?\"));
+        let policy = PathPolicy::for_tests(vec![Root {
+            path: dir.clone(),
+            access: Access::ReadWrite,
+        }])
+        .unwrap();
+        let ctx = ToolCtx::new(Source::External { client: "t".into() }, Arc::new(policy), 0);
+        assert!(ctx.root_checks.is_empty());
+        ctx.check_read(&dir.join("a.txt")).unwrap();
+        assert!(ctx.root_checks.is_empty(), "reads do not check the root");
+        ctx.check_write(&dir.join("a.txt")).unwrap();
+        ctx.check_write(&dir.join("b.txt")).unwrap();
+        assert_eq!(ctx.root_checks.len(), 1);
+        assert!(ctx.root_checks.contains(&dir));
+        // Clones share the cache; a fresh context for an execution does not.
+        assert_eq!(ctx.clone().root_checks.len(), 1);
+        let fresh = ctx.with_fresh_checks();
+        assert!(fresh.root_checks.is_empty());
+        assert!(Arc::ptr_eq(&fresh.cancel, &ctx.cancel));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

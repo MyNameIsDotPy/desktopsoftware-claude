@@ -23,6 +23,28 @@ export interface AppSettings {
   startWithWindows: boolean;
   alwaysStartAsAdmin: boolean;
   logLevel: 'error' | 'warn' | 'info' | 'debug';
+  /** AI agents: allowed folders and the MCP server (docs/agents/ipc.md). */
+  agents: AgentSettings;
+}
+
+/** What agents may do inside a folder. */
+export type AgentRootAccess = 'read' | 'readWrite';
+
+/** One folder agents may use. */
+export interface AgentRoot {
+  path: string;
+  access: AgentRootAccess;
+}
+
+/** The `agents` object of the settings. */
+export interface AgentSettings {
+  /** `null` until the first start stores the defaults; changed only with `agents_roots_set`. */
+  roots: AgentRoot[] | null;
+  /** 1024-65535, default 47615. */
+  mcpPort: number;
+  /** 1-60, default 10. */
+  approvalWaitMinutes: number;
+  enabled: boolean;
 }
 
 export interface ReadyInfo {

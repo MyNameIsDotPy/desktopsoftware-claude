@@ -39,6 +39,18 @@ pub trait StepHandler: Send + Sync {
         step: &Step,
         journal: &serde_json::Value,
     ) -> Result<(), ToolError>;
+
+    /// What the agent is told of a step that ran, from its journal data, or
+    /// `None` for nothing beyond the step's status (the default). Kept
+    /// small (ADR-005a): the journal keeps the full data for the History
+    /// page, the agent gets e.g. only the end of a command's output.
+    fn agent_result(
+        &self,
+        _step: &Step,
+        _journal: &serde_json::Value,
+    ) -> Option<serde_json::Value> {
+        None
+    }
 }
 
 /// Whether `kind` is a valid step kind: lower-case ASCII letters, digits and

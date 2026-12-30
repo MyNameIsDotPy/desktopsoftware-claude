@@ -7,6 +7,7 @@
 //! command surface. Platform-specific work lives in dedicated modules so
 //! it can be mocked and unit-tested without a WebView.
 
+pub mod agents;
 mod agents_elevated;
 pub mod audit;
 mod idle;
@@ -203,6 +204,10 @@ pub fn run() {
             app.manage(ipc::maintenance::CleanerState::new());
             app.manage(ipc::maintenance::RemovedStartup::default());
             app.manage(ipc::debloat::DebloatState::new());
+            // After the state above (its audit and settings), before anything
+            // that pumps window messages; the MCP server starts in the
+            // background and never stops the app from starting.
+            app.manage(agents::AgentsState::start(&handle, &data));
             let overlay_store = overlay::OverlayStore::load(&data);
             let overlay_saved = overlay_store.get();
             app.manage(overlay_store);
@@ -443,11 +448,27 @@ pub fn run() {
             ipc::system::power_plan_restore,
             ipc::system::app_is_elevated,
             ipc::system::app_restart_elevated,
+            agents::ipc::agents_status,
+            agents::ipc::agents_pending,
+            agents::ipc::agents_plan,
+            agents::ipc::agents_approve,
+            agents::ipc::agents_deny,
+            agents::ipc::agents_history,
+            agents::ipc::agents_undo_plan,
+            agents::ipc::agents_undo_step,
+            agents::ipc::agents_roots_set,
+            agents::ipc::agents_token_rotate,
+            agents::ipc::agents_connection_info,
+            agents::ipc::agents_server_restart,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build the Tauri application")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                // Before telemetry: stops the MCP server and the agents upkeep.
+                if let Some(agents) = app.try_state::<agents::AgentsState>() {
+                    agents.shutdown();
+                }
                 app.state::<AppState>().shutdown();
                 app.state::<ipc::color::ColorState>().shutdown();
                 core_metrics::providers::frames::stop_session();

@@ -100,3 +100,7 @@ windows-sys = { version = "0.101", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+# The registered OneDrive folders (HKCU\Software\Microsoft\OneDrive\Accounts)
+# for the files tools' OneDrive boundary (ADR-008); MIT, the version
+# core-system, core-debloat and core-widgets use.
+winreg = "0.56"

@@ -59,7 +59,7 @@ pub use fingerprint::Fingerprint;
 pub use ids::{IdError, PlanId, RunId};
 pub use plan::{PLAN_TTL_MS, Plan, PlanDraft, Step, Undoable};
 pub use policy::{
-    Access, DeniedList, PathPolicy, PolicyError, PolicySettings, Root, SkippedRoot,
+    Access, DeniedList, PathPolicy, PolicyError, PolicySettings, Root, RootChecks, SkippedRoot,
     content_is_local,
 };
 pub use registry::{RegistryError, ToolRegistry};

@@ -248,6 +248,9 @@ impl Executor {
     /// state Failed.
     pub fn execute(&self, ctx: &ToolCtx, plan_id: &PlanId) -> Result<ExecutionReport, ToolError> {
         let _busy = self.claim(plan_id)?;
+        // Roots are re-checked once per execution, never trusted from
+        // planning (the user may have taken minutes to decide).
+        let ctx = &ctx.with_fresh_checks();
         let update = PlanUpdate {
             at_ms: (self.clock)(),
             ..PlanUpdate::default()
@@ -283,6 +286,8 @@ impl Executor {
         // Opened on the first admin step, closed when it drops below.
         let mut elevated = LazySession::new(self.elevated.as_ref(), plan);
         let mut failure: Option<ToolError> = None;
+        // What the handlers let the agent see of their steps (ADR-005a).
+        let mut outputs: Vec<serde_json::Value> = Vec::new();
         for (i, step) in plan.steps.iter().enumerate() {
             if ctx.is_cancelled() {
                 failure = Some(ToolError::Cancelled);
@@ -296,7 +301,12 @@ impl Executor {
                 break;
             }
             match self.run_step(ctx, plan, step, &mut elevated) {
-                Ok(()) => steps[i].status = StepStatus::Done,
+                Ok(output) => {
+                    steps[i].status = StepStatus::Done;
+                    if let Some(output) = output {
+                        outputs.push(serde_json::json!({ "index": step.index, "output": output }));
+                    }
+                }
                 Err(err) => {
                     steps[i].status = StepStatus::Failed;
                     steps[i].error = Some(err.to_string());
@@ -312,7 +322,10 @@ impl Executor {
             .iter()
             .filter(|s| s.status == StepStatus::Done)
             .count();
-        let result = serde_json::json!({ "stepsDone": ran, "steps": plan.steps.len() });
+        let mut result = serde_json::json!({ "stepsDone": ran, "steps": plan.steps.len() });
+        if !outputs.is_empty() {
+            result["outputs"] = serde_json::Value::Array(outputs);
+        }
         let (state, error, outcome) = match &failure {
             None => (PlanState::Done, None, AuditOutcome::Success),
             Some(ToolError::Cancelled) => (
@@ -361,13 +374,15 @@ impl Executor {
 
     /// Journals and runs one step: in the plan's elevated session if the
     /// handler says it needs administrator rights, in-process otherwise.
+    /// Returns what the agent may see of it
+    /// ([`StepHandler::agent_result`](crate::StepHandler::agent_result)).
     fn run_step(
         &self,
         ctx: &ToolCtx,
         plan: &Plan,
         step: &Step,
         elevated: &mut LazySession<'_>,
-    ) -> Result<(), ToolError> {
+    ) -> Result<Option<serde_json::Value>, ToolError> {
         let handler = self.registry.step_handler(&step.kind).ok_or_else(|| {
             ToolError::Failed(format!("No handler runs steps of kind \"{}\".", step.kind))
         })?;
@@ -399,7 +414,13 @@ impl Executor {
                 self.store
                     .update_journal(row, JournalState::Done, Some(&data), now)?;
                 self.events.step_finished(&plan.id, step.index, None);
-                Ok(())
+                // The step is done; a handler that fails to summarise it
+                // only loses the summary.
+                Ok(
+                    catch_unwind(AssertUnwindSafe(|| handler.agent_result(step, &data)))
+                        .ok()
+                        .flatten(),
+                )
             }
             Err(err) => {
                 let message = err.to_string();

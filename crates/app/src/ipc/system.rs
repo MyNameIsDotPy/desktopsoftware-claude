@@ -69,6 +69,7 @@ fn record_effects(app: &AppHandle, detail: &str, error: Option<&String>) {
     audit.record(
         "visual_effects.set",
         "end",
+        "user",
         Privilege::Standard,
         if error.is_none() {
             AuditOutcome::Success
@@ -192,6 +193,7 @@ fn audit_power(
     audit.record(
         operation,
         "end",
+        "user",
         Privilege::Standard,
         if result.is_ok() {
             AuditOutcome::Success

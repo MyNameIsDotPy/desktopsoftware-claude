@@ -54,6 +54,7 @@ fn kill(app: &AppHandle, pid: u32) -> Result<String, String> {
     audit.record(
         "process.kill",
         "end",
+        "user",
         Privilege::Standard,
         if result.is_ok() {
             AuditOutcome::Success
@@ -80,6 +81,7 @@ pub fn process_set_priority(
     audit.record(
         "process.priority",
         "end",
+        "user",
         Privilege::Standard,
         if result.is_ok() {
             AuditOutcome::Success
@@ -147,6 +149,7 @@ pub async fn service_control(
         audit.record(
             "service.control",
             "end",
+            "user",
             Privilege::Elevated,
             if result.is_ok() {
                 AuditOutcome::Success
@@ -191,6 +194,7 @@ pub async fn service_set_start_type(
         audit.record(
             "service.start_type",
             "end",
+            "user",
             Privilege::Elevated,
             if result.is_ok() {
                 AuditOutcome::Success
@@ -222,6 +226,7 @@ pub async fn service_revert(app: AppHandle, name: String) -> Result<StartType, S
         audit.record(
             "service.revert",
             "end",
+            "user",
             Privilege::Elevated,
             AuditOutcome::Success,
             audit.hash_path(&name),

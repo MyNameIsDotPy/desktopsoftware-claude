@@ -65,13 +65,16 @@ impl AuditService {
         self.log.hash_path(path)
     }
 
-    /// Appends one record. Failures are logged, not propagated, so auditing
+    /// Appends one record by `actor` (ADR-011: `user` for the app's own
+    /// window, `agent:<runner>:<run-id>` or `mcp:<client>` for agents).
+    /// Failures are logged, not propagated, so auditing
     /// can never break the operation it describes.
     #[allow(clippy::too_many_arguments)]
     pub fn record(
         &self,
         operation: &str,
         phase: &str,
+        actor: &str,
         privilege: Privilege,
         outcome: AuditOutcome,
         target_hash: String,
@@ -83,7 +86,7 @@ impl AuditService {
             at_ms: unix_ms(),
             operation: operation.to_owned(),
             phase: phase.to_owned(),
-            actor: "user".to_owned(),
+            actor: actor.to_owned(),
             privilege,
             outcome,
             target_hash,

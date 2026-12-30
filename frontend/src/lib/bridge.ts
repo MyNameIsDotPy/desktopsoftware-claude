@@ -388,6 +388,16 @@ function mockSettings() {  return {
     startWithWindows: false,
     alwaysStartAsAdmin: false,
     logLevel: 'info' as const,
+    agents: {
+      roots: [
+        { path: 'C:\\Users\\you\\Downloads', access: 'readWrite' as const },
+        { path: 'C:\\Users\\you\\Desktop', access: 'readWrite' as const },
+        { path: 'C:\\Users\\you\\Documents', access: 'readWrite' as const },
+      ],
+      mcpPort: 47615,
+      approvalWaitMinutes: 10,
+      enabled: true,
+    },
   };
 }
 

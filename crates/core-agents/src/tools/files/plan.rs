@@ -17,8 +17,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    Attrs, MAX_STEPS, count, drive_of, free_name, is_within, key, meta, name_of, parse, same_path,
-    spec,
+    Attrs, Env, MAX_STEPS, count, drive_of, free_name, is_within, key, meta, name_of, parse,
+    same_path, spec,
 };
 use crate::error::ToolError;
 use crate::fingerprint::Fingerprint;
@@ -38,10 +38,10 @@ pub mod kinds {
 }
 
 /// The Change tools of this module (without `files_sort`).
-pub(super) fn tools(attrs: &Attrs) -> Vec<Arc<dyn Tool>> {
+pub(super) fn tools(env: &Env) -> Vec<Arc<dyn Tool>> {
     vec![
-        Arc::new(MoveTool::new(attrs.clone())),
-        Arc::new(MkdirTool::new(attrs.clone())),
+        Arc::new(MoveTool::new(env.clone())),
+        Arc::new(MkdirTool::new(env.clone())),
         Arc::new(RenameTool::new()),
         Arc::new(RecycleTool::new()),
     ]
@@ -52,7 +52,7 @@ pub(super) fn tools(attrs: &Attrs) -> Vec<Arc<dyn Tool>> {
 const MAX_FOLDER_ENTRIES: usize = 10_000;
 
 /// Refuses a folder that holds anything agents may not change (secrets,
-/// git internals, links): moving or recycling it would take those along.
+/// git internals, links): recycling it would take those along.
 pub(super) fn check_folder_contents(ctx: &ToolCtx, dir: &Path) -> Result<(), ToolError> {
     let mut stack = vec![dir.to_path_buf()];
     let mut seen = 0usize;
@@ -83,17 +83,81 @@ pub(super) fn check_folder_contents(ctx: &ToolCtx, dir: &Path) -> Result<(), Too
     Ok(())
 }
 
-/// Whether new items in `dir` would be inside OneDrive: the nearest folder
-/// that exists is a cloud folder.
+/// Checks a folder before it is moved or renamed as a whole (ADR-008,
+/// "Moving whole folders"): git internals, `.env*` files and links may go
+/// along; any other always-denied location inside (`.ssh`, `AppData`,
+/// `.claude`, browser profiles, `*.kdbx`...) refuses the move. Only the
+/// names are listed: no file is opened, links are not followed, and
+/// nothing inside is read.
+pub(super) fn check_folder_movable(ctx: &ToolCtx, dir: &Path) -> Result<(), ToolError> {
+    let mut stack = vec![dir.to_path_buf()];
+    let mut seen = 0usize;
+    while let Some(current) = stack.pop() {
+        ctx.check_cancelled()?;
+        let read = std::fs::read_dir(&current).map_err(|err| ToolError::io(&current, &err))?;
+        for item in read {
+            let item = item.map_err(|err| ToolError::io(&current, &err))?;
+            seen += 1;
+            if seen > MAX_FOLDER_ENTRIES {
+                return Err(ToolError::Failed(format!(
+                    "{} holds more than {MAX_FOLDER_ENTRIES} items, too many to check; move \
+                     smaller parts of it.",
+                    dir.display()
+                )));
+            }
+            let path = item.path();
+            if let Some(reason) = ctx.policy.carry_denied(&path) {
+                return Err(ToolError::Failed(format!(
+                    "{} can't be moved as a whole because {} is inside it: {reason}.",
+                    dir.display(),
+                    path.display()
+                )));
+            }
+            // From the directory listing. A symlink or junction is not a
+            // folder here: it moves as it is, and what it points to is
+            // never looked at.
+            let file_type = item.file_type().map_err(|err| ToolError::io(&path, &err))?;
+            if file_type.is_dir() {
+                stack.push(path);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether new items in `dir` would be inside a cloud folder: the nearest
+/// folder that exists is a cloud placeholder.
 fn lands_in_cloud(attrs: &Attrs, dir: &Path) -> bool {
     dir.ancestors()
         .find_map(|ancestor| attrs.info(ancestor).ok().flatten())
         .is_some_and(|info| info.is_cloud())
 }
 
-/// Refuses moving a OneDrive item to a place outside OneDrive: Windows
-/// would download it first, and agents never download.
-pub(super) fn check_cloud_move(attrs: &Attrs, from: &Path, to_dir: &Path) -> Result<(), ToolError> {
+/// Refuses moving a OneDrive item out of OneDrive: Windows would download
+/// it first, and agents never download (ADR-008, "OneDrive boundary").
+///
+/// `onedrive` holds the registered OneDrive folders. An item under one of
+/// them may only move to a place under the same one. When none is
+/// registered, or for a cloud placeholder outside all of them (another
+/// cloud provider), the older test applies: a cloud item may only move to
+/// where the nearest existing folder is a cloud folder too.
+pub(super) fn check_cloud_move(
+    attrs: &Attrs,
+    onedrive: &[PathBuf],
+    from: &Path,
+    to_dir: &Path,
+) -> Result<(), ToolError> {
+    if let Some(home) = super::onedrive::home_of(onedrive, from) {
+        if is_within(to_dir, home) {
+            return Ok(());
+        }
+        return Err(ToolError::Failed(format!(
+            "{} is in OneDrive ({}); moving it out of OneDrive would download it, and agents \
+             never download files.",
+            from.display(),
+            home.display()
+        )));
+    }
     let from_cloud = attrs
         .info(from)
         .ok()
@@ -125,7 +189,9 @@ pub(super) fn check_same_drive(from: &Path, to: &Path) -> Result<(), ToolError> 
 /// Builds the steps of one plan.
 pub(super) struct Planner<'a> {
     ctx: &'a ToolCtx,
-    attrs: &'a Attrs,
+    env: &'a Env,
+    /// The registered OneDrive folders, read once per plan.
+    onedrive: Vec<PathBuf>,
     steps: Vec<Step>,
     fingerprints: Vec<Fingerprint>,
     /// Destinations claimed by earlier steps (lower-case keys).
@@ -139,10 +205,11 @@ pub(super) struct Planner<'a> {
 }
 
 impl<'a> Planner<'a> {
-    pub(super) fn new(ctx: &'a ToolCtx, attrs: &'a Attrs) -> Self {
+    pub(super) fn new(ctx: &'a ToolCtx, env: &'a Env) -> Self {
         Self {
             ctx,
-            attrs,
+            env,
+            onedrive: env.onedrive.user_folders(),
             steps: Vec::new(),
             fingerprints: Vec::new(),
             claimed: HashSet::new(),
@@ -250,7 +317,7 @@ impl<'a> Planner<'a> {
             )));
         }
         if meta.is_dir() {
-            check_folder_contents(self.ctx, &from)?;
+            check_folder_movable(self.ctx, &from)?;
         }
         Ok((from, meta.is_dir()))
     }
@@ -285,7 +352,7 @@ impl<'a> Planner<'a> {
             )));
         }
         check_same_drive(&from, &wanted)?;
-        check_cloud_move(self.attrs, &from, &to_dir)?;
+        check_cloud_move(&self.env.attrs, &self.onedrive, &from, &to_dir)?;
         let to = self.ctx.check_write(&free_name(&wanted, &self.claimed)?)?;
         self.claimed.insert(key(&to));
         self.fingerprints.push(Fingerprint::take(&from)?);
@@ -351,7 +418,7 @@ fn from_text(paths: &[PathBuf]) -> String {
 /// `files_move`: move or rename many items; never overwrites.
 pub struct MoveTool {
     spec: ToolSpec,
-    attrs: Attrs,
+    env: Env,
 }
 
 #[derive(Deserialize)]
@@ -369,7 +436,7 @@ struct MoveArgs {
 }
 
 impl MoveTool {
-    pub(super) fn new(attrs: Attrs) -> Self {
+    pub(super) fn new(env: Env) -> Self {
         let spec = spec(
             "files_move",
             "Move files and folders",
@@ -400,7 +467,7 @@ impl MoveTool {
                 "additionalProperties": false
             }),
         );
-        Self { spec, attrs }
+        Self { spec, env }
     }
 }
 
@@ -414,7 +481,7 @@ impl Tool for MoveTool {
         if args.items.is_empty() {
             return Err(ToolError::InvalidArgs("items may not be empty.".into()));
         }
-        let mut planner = Planner::new(ctx, &self.attrs);
+        let mut planner = Planner::new(ctx, &self.env);
         let mut sources = Vec::new();
         let mut folders = HashSet::new();
         for item in &args.items {
@@ -457,7 +524,7 @@ impl Tool for MoveTool {
 /// `files_mkdir`: create folders.
 pub struct MkdirTool {
     spec: ToolSpec,
-    attrs: Attrs,
+    env: Env,
 }
 
 #[derive(Deserialize)]
@@ -467,7 +534,7 @@ struct MkdirArgs {
 }
 
 impl MkdirTool {
-    pub(super) fn new(attrs: Attrs) -> Self {
+    pub(super) fn new(env: Env) -> Self {
         let spec = spec(
             "files_mkdir",
             "Create folders",
@@ -483,7 +550,7 @@ impl MkdirTool {
                 "additionalProperties": false
             }),
         );
-        Self { spec, attrs }
+        Self { spec, env }
     }
 }
 
@@ -494,7 +561,7 @@ impl Tool for MkdirTool {
 
     fn call(&self, ctx: &ToolCtx, args: Value) -> Result<ToolOutcome, ToolError> {
         let args: MkdirArgs = parse(args)?;
-        let mut planner = Planner::new(ctx, &self.attrs);
+        let mut planner = Planner::new(ctx, &self.env);
         for path in &args.paths {
             ctx.check_cancelled()?;
             let checked = ctx.check_write(path)?;
@@ -585,7 +652,7 @@ pub(super) fn plan_rename(
         )));
     }
     if meta.is_dir() {
-        check_folder_contents(ctx, &from)?;
+        check_folder_movable(ctx, &from)?;
     }
     Ok((from, to, meta.is_dir()))
 }

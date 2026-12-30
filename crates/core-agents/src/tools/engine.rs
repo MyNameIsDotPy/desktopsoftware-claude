@@ -9,10 +9,11 @@
 //! | `plan_status` | `planId` | a plan's state, summary, error, result and each step's status |
 //! | `history_recent` | `limit` | recent plans: tool, summary, state, times, step descriptions and statuses |
 //!
-//! `plan_status` answers only for plans made by the same caller (the same
-//! audit actor); another caller's plan id is "not found". `history_recent`
-//! returns descriptions, states and times only: never arguments or file
-//! contents.
+//! `plan_status` and `history_recent` answer only for plans made by the same
+//! caller (the same audit actor, ADR-002 "As built"): another caller's plan id
+//! is "not found", and another caller's plans are not listed.
+//! `history_recent` returns descriptions, states and times only: never
+//! arguments or file contents.
 
 use std::sync::Arc;
 
@@ -257,8 +258,8 @@ impl HistoryRecent {
             spec: read_spec(
                 "history_recent",
                 "Recent agent work",
-                "What agents did lately: each plan's tool, summary, state, times and step \
-                 descriptions, newest first. Use it to avoid repeating work.",
+                "What you did lately: each of your own plans' tool, summary, state, times and \
+                 step descriptions, newest first. Use it to avoid repeating work.",
                 json!({
                     "type": "object",
                     "properties": { "limit": { "type": "integer", "minimum": 1, "maximum": HISTORY_MAX, "default": HISTORY_DEFAULT } },
@@ -275,7 +276,7 @@ impl Tool for HistoryRecent {
         &self.spec
     }
 
-    fn call(&self, _ctx: &ToolCtx, value: Value) -> Result<ToolOutcome, ToolError> {
+    fn call(&self, ctx: &ToolCtx, value: Value) -> Result<ToolOutcome, ToolError> {
         let map = args(value, &["limit"])?;
         let limit = match map.get("limit") {
             None | Some(Value::Null) => HISTORY_DEFAULT,
@@ -291,6 +292,9 @@ impl Tool for HistoryRecent {
         };
         let list = self.store.list_plans(&ALL_STATES)?;
         let mut records = list.plans;
+        // Only the caller's own plans, as plan_status.
+        let actor = ctx.source.actor();
+        records.retain(|record| record.plan.source.actor() == actor);
         records.sort_by(|a, b| {
             b.plan
                 .created_ms
@@ -312,7 +316,7 @@ impl Tool for HistoryRecent {
             }));
         }
         let summary = match plans.len() {
-            0 => "Agents have done nothing yet.".to_string(),
+            0 => "You have no plans yet.".to_string(),
             1 => "1 recent plan.".to_string(),
             n => format!("{n} recent plans, newest first."),
         };
@@ -414,10 +418,22 @@ mod tests {
         let store = Arc::new(AgentStore::open_in_memory().unwrap());
         store.insert_plan(&plan("a", 1_000)).unwrap();
         store.insert_plan(&plan("b", 2_000)).unwrap();
+        store.insert_plan(&plan("a", 3_000)).unwrap();
         let tool = HistoryRecent::new(store);
+        // Only the caller's own plans (as plan_status).
         let all = data(tool.call(&ctx("a"), Value::Null).unwrap());
         assert_eq!(all["plans"].as_array().unwrap().len(), 2);
-        assert_eq!(all["plans"][0]["createdMs"], 2_000);
+        assert_eq!(all["plans"][0]["createdMs"], 3_000);
+        assert_eq!(all["plans"][1]["createdMs"], 1_000);
+        let theirs = data(tool.call(&ctx("b"), Value::Null).unwrap());
+        assert_eq!(theirs["plans"].as_array().unwrap().len(), 1);
+        assert_eq!(theirs["plans"][0]["createdMs"], 2_000);
+        let nobody = tool.call(&ctx("c"), Value::Null).unwrap();
+        let ToolOutcome::Done(nobody) = nobody else {
+            panic!("a read tool planned");
+        };
+        assert_eq!(nobody.summary, "You have no plans yet.");
+        assert_eq!(nobody.data["plans"], json!([]));
         let text = all.to_string();
         assert!(
             !text.contains("content") && !text.contains("value"),

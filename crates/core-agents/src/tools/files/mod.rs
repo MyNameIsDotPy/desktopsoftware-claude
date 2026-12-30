@@ -16,12 +16,18 @@
 //!   never shown;
 //! - OneDrive files may be listed, moved and renamed, but their content is
 //!   never read unless it is on this PC (`content_is_local`), so nothing is
-//!   ever downloaded;
+//!   ever downloaded; an item under a registered OneDrive folder
+//!   ([`onedrive`]) never moves out of it;
+//! - a folder may be moved or renamed as a whole with git internals,
+//!   `.env*` files and links inside it, never with another always-denied
+//!   location inside (`.ssh`, `AppData`, browser profiles, `*.kdbx`...);
+//!   only the names inside are listed, nothing is read;
 //! - nothing is overwritten: destinations get a free name at planning time
 //!   and a move refuses at run time if the destination exists;
 //! - moves stay on one drive: a move between drives would be a copy and a
 //!   delete, which agents never do.
 
+mod onedrive;
 mod os;
 pub mod plan;
 pub mod read;
@@ -54,21 +60,34 @@ const MAX_WALK_ENTRIES: u64 = 200_000;
 
 /// Registers every file tool and step handler.
 pub fn register(registry: &mut ToolRegistry) -> Result<(), RegistryError> {
-    register_with(registry, Arc::new(System))
+    register_with(registry, Arc::new(System), Arc::new(onedrive::Registry))
+}
+
+/// What the move checks look at besides the policy: file attributes
+/// (cloud placeholders) and the registered OneDrive folders.
+#[derive(Clone)]
+pub(crate) struct Env {
+    pub(crate) attrs: Attrs,
+    pub(crate) onedrive: onedrive::OneDrive,
 }
 
 pub(crate) fn register_with(
     registry: &mut ToolRegistry,
     attrs: Attrs,
+    onedrive: onedrive::OneDrive,
 ) -> Result<(), RegistryError> {
+    let env = Env {
+        attrs: attrs.clone(),
+        onedrive,
+    };
     for tool in read::tools(&attrs) {
         registry.register_tool(tool)?;
     }
-    for tool in plan::tools(&attrs) {
+    for tool in plan::tools(&env) {
         registry.register_tool(tool)?;
     }
-    registry.register_tool(Arc::new(sort::SortTool::new(attrs.clone())))?;
-    for handler in steps::handlers(&attrs) {
+    registry.register_tool(Arc::new(sort::SortTool::new(env.clone())))?;
+    for handler in steps::handlers(&env) {
         registry.register_step(handler)?;
     }
     Ok(())

@@ -63,6 +63,7 @@ fn audit(app: &AppHandle, operation: &str, ok: bool, detail: String) {
     audit.record(
         operation,
         "end",
+        "user",
         Privilege::Elevated,
         if ok {
             AuditOutcome::Success
