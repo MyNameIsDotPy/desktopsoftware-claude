@@ -29,3 +29,5 @@ parallel without editing a shared enum:
   mcp/            the MCP server on 127.0.0.1: guards, tokens, tools/list and
                   tools/call only (see mcp/README.txt)
   tools/          the tools, one module per family (see tools/README.txt)
+  ollama/         the HTTP client for a local Ollama server: models, tool
+                  capability, streamed chat (see ollama/README.txt)
