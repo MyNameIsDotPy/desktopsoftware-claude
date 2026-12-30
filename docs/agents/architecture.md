@@ -57,7 +57,7 @@ Whichever way a tool is called, it goes through the same path:
            v                                 v
    claude -p / opencode run         windows-all-in-one-utility.exe --agent-elevated
    (stand-ins in tests)             (elevated helper)
-           \--- Ollama loop runs in process: core_agents::ollama -> 127.0.0.1:11434
+           \--- Ollama loop runs in process: core_agents::runner::ollama -> 127.0.0.1:11434
 ```
 
 ### New crate `crates/core-agents` (no Tauri)

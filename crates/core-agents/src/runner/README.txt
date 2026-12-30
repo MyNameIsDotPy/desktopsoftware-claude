@@ -15,6 +15,8 @@ the Ollama loop (T3.2) build on these pieces.
                     stdout lines through a LineParser, stderr tail (16 KB),
                     overall (30 min) and idle (10 min, above the approval
                     wait) timeouts, cancel kills the tree
+  ollama/           the Ollama client and the in-process tool loop
+                    (see ollama/README.txt)
   guard.rs          RunGuard: issues the run's MCP token, revokes it on drop
   record.rs         RunRecorder and drain_into_store: run row, messages,
                     session id and final state in the AgentStore
