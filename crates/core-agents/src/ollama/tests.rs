@@ -665,7 +665,8 @@ fn parse_line_tolerates_unknown_fields_and_odd_arguments() {
 #[test]
 fn every_registry_tool_converts_unchanged() {
     let store = Arc::new(AgentStore::open_in_memory().unwrap());
-    let specs = crate::default_registry(store).unwrap().specs();
+    let env = crate::tools::system::SystemChangeEnv::new(std::env::temp_dir());
+    let specs = crate::default_registry(store, env).unwrap().specs();
     assert!(!specs.is_empty());
     let tools = tools_json(&specs);
     assert_eq!(tools.len(), specs.len());
