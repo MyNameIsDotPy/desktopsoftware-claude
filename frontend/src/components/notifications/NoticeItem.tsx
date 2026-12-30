@@ -1,5 +1,6 @@
-import { AlertTriangle, CheckCircle2, Info, Loader2, Undo2, X, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Info, Loader2, Square, Undo2, X, XCircle } from 'lucide-react';
 import { useState } from 'react';
+import { invoke } from '../../lib/bridge';
 import { cn } from '../../lib/cn';
 import { formatRelative } from '../../lib/time';
 import { performUndo } from '../../lib/undo';
@@ -32,8 +33,9 @@ function NoticeIcon({ notice }: { notice: Notice }) {
 
 /**
  * One notification: icon, title, message, live progress for running jobs,
- * and an Undo button when the job can be reversed. Shared by toasts, the
- * bell popover and the Notifications page.
+ * a Cancel button while a cancellable job runs, and an Undo button when the
+ * job can be reversed. Shared by toasts, the bell popover and the
+ * Notifications page.
  */
 export function NoticeItem({
   notice,
@@ -47,6 +49,10 @@ export function NoticeItem({
   const [undoing, setUndoing] = useState(false);
   const undo = notice.undo;
   const canUndo = undo !== undefined && !notice.undone && !notice.running;
+  // Stays set once asked: the job ends on its own with a "cancelled" summary.
+  const [cancelling, setCancelling] = useState(false);
+  const jobId = notice.jobId;
+  const canCancel = notice.running === true && notice.cancellable === true && jobId !== undefined;
 
   return (
     <div className={cn('flex items-start gap-3', compact ? 'py-2.5' : 'p-3.5')}>
@@ -60,6 +66,25 @@ export function NoticeItem({
         {notice.running && (
           <div className="mt-2">
             <ProgressBar value={notice.percent ?? null} tone="accent" label={`${notice.title} progress`} />
+          </div>
+        )}
+        {canCancel && (
+          <div className="mt-2 flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={Square}
+              loading={cancelling}
+              aria-label={`Cancel ${notice.title}`}
+              onClick={() => {
+                setCancelling(true);
+                // A false result means the job was already ending; its done
+                // event replaces this notice either way.
+                void invoke<boolean>('job_cancel', { id: jobId }).catch(() => setCancelling(false));
+              }}
+            >
+              {cancelling ? 'Cancelling…' : 'Cancel'}
+            </Button>
           </div>
         )}
         {(canUndo || notice.undone) && (

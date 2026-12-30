@@ -363,6 +363,7 @@ fn install_blocking(
                                 title: title.clone(),
                                 percent: Some(10.0 + (ahead + index) as f32 / total * 85.0),
                                 message: message.to_owned(),
+                                cancellable: false,
                             },
                         );
                     }
