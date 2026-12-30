@@ -12,3 +12,21 @@ pub mod files;
 pub mod output;
 pub mod projects;
 pub mod system;
+
+use std::sync::Arc;
+
+use crate::registry::{RegistryError, ToolRegistry};
+use crate::store::AgentStore;
+
+/// Every tool agents get (engine, files, system, projects), registered in
+/// one place: the app's engine and the elevated helper build the same
+/// registry from it, so the helper knows exactly the tools and step kinds
+/// the app knows.
+pub fn default_registry(store: Arc<AgentStore>) -> Result<ToolRegistry, RegistryError> {
+    let mut registry = ToolRegistry::new();
+    engine::register(&mut registry, store)?;
+    files::register(&mut registry)?;
+    system::register(&mut registry)?;
+    projects::register(&mut registry)?;
+    Ok(registry)
+}

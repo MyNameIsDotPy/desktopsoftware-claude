@@ -505,7 +505,7 @@ impl Executor {
 
 /// For each step, the fingerprints to check right before it (see the module
 /// docs).
-fn fingerprint_schedule(plan: &Plan) -> Vec<Vec<&Fingerprint>> {
+pub(crate) fn fingerprint_schedule(plan: &Plan) -> Vec<Vec<&Fingerprint>> {
     let named: Vec<Vec<PathBuf>> = plan.steps.iter().map(|s| paths_in(&s.params)).collect();
     let mut schedule: Vec<Vec<&Fingerprint>> = vec![Vec::new(); plan.steps.len()];
     for fp in &plan.fingerprints {

@@ -63,6 +63,7 @@ fn fixture_with(store: Arc<AgentStore>) -> Fixture {
         events: events.clone(),
         emit: Arc::new(Recorder::default()),
         audit: audit.clone(),
+        elevated: Arc::new(core_agents::exec::NoElevation),
         tokens: AgentTokens::new(Some("c".repeat(64)), Arc::new(|| Duration::from_secs(600))),
         token_path: std::env::temp_dir().join("app-agents-never-written.token"),
         token_error: None,

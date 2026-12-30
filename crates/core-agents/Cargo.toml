@@ -57,6 +57,14 @@ tokio-util = "0.7"
 futures = "0.3"
 # Constant-time token comparison (BSD-3-Clause).
 subtle = "2.6"
+# The elevated helper's nonce and pipe name (T1.14); already in the tree.
+getrandom = "0.3"
+
+[features]
+# Adds the `test.admin_echo` step kind (and its tool) to the elevated
+# helper's allowlist, for the manual end-to-end run of
+# scripts/test-agent-elevated.ps1. Never enabled in release builds.
+test-helper = []
 
 [dev-dependencies]
 # HTTP client for the MCP server's integration tests (plain HTTP on
@@ -77,6 +85,21 @@ windows = { version = "0.62", features = [
 # GPU names for `system_overview` (`Win32_VideoController`); the version
 # core-metrics and core-drivers use.
 wmi = "0.18"
+# The elevated helper (T1.14): the named pipe and its DACL, ShellExecuteExW
+# runas, and the client/server process checks. The version core-system uses.
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 # The registered OneDrive folders (HKCU\Software\Microsoft\OneDrive\Accounts)
 # for the files tools' OneDrive boundary (ADR-008); MIT, the version
 # core-system, core-debloat and core-widgets use.

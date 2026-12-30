@@ -16,4 +16,7 @@ tokens.rs   The external MCP token (agents.token) and per-run tokens.
 policy.rs   AppPolicy: the path policy in force, built from settings.
 events.rs   EngineEvents -> agents:// Tauri events and the notification.
 audit.rs    AuditSink -> the app's audit log, with the actor (ADR-011).
+elevated.rs `--agent-elevated`: the one-time elevated helper's entry point,
+            run before any window (see core-agents/src/elevated); the
+            engine's admin steps go to it through PipeElevatedRunner.
 tests.rs    Tests of Agents with an in-memory store.

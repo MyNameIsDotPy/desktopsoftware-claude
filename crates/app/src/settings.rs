@@ -418,10 +418,17 @@ pub enum SettingsError {
 /// from the file before Tauri starts (no AppHandle yet), using the same path:
 /// `data\settings.json` when portable, else `%APPDATA%\<identifier>`.
 pub fn always_start_as_admin_saved() -> bool {
-    saved_data_dir()
-        .and_then(|data| std::fs::read_to_string(data.join("settings.json")).ok())
+    saved_settings_path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
         .and_then(|text| serde_json::from_str::<AppSettings>(&text).ok())
         .is_some_and(|settings| settings.always_start_as_admin)
+}
+
+/// The settings file, before there is an app to ask: the same file as
+/// `settings_path` (`data\settings.json` when portable, else
+/// `%APPDATA%\<identifier>\settings.json`, Tauri's config dir).
+pub fn saved_settings_path() -> Option<PathBuf> {
+    saved_data_dir().map(|data| data.join("settings.json"))
 }
 
 /// The same folder as [`crate::data_dir`], before there is an app to ask.
