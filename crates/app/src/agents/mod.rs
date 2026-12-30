@@ -124,14 +124,18 @@ impl std::fmt::Debug for Agents {
 
 /// The tools agents get: engine, files, system, projects
 /// ([`core_agents::default_registry`]). The app's engine and the elevated
-/// helper ([`elevated`]) both build their registry here. With the
+/// helper ([`elevated`]) both build their registry here, with the app's
+/// data folder `data` (`crate::data_dir`, or `settings::saved_data_dir` in
+/// the helper: the same folder), where the system change tools find the
+/// quarantine and the debloat and service backups the pages use. With the
 /// `agent-test-helper` feature the test step `test.admin_echo` is added.
-pub fn registry(store: Arc<AgentStore>) -> Result<ToolRegistry, String> {
+pub fn registry(store: Arc<AgentStore>, data: &Path) -> Result<ToolRegistry, String> {
     let failed = |error: core_agents::RegistryError| {
         format!("The agent tools could not be set up: {error}.")
     };
+    let system_env = core_agents::tools::system::SystemChangeEnv::new(data);
     #[cfg_attr(not(feature = "agent-test-helper"), allow(unused_mut))]
-    let mut registry = core_agents::default_registry(store).map_err(failed)?;
+    let mut registry = core_agents::default_registry(store, system_env).map_err(failed)?;
     #[cfg(feature = "agent-test-helper")]
     core_agents::elevated::test_kind::register(&mut registry).map_err(failed)?;
     Ok(registry)
@@ -298,7 +302,7 @@ impl Agents {
                 });
             Duration::from_secs(60 * u64::from(minutes))
         });
-        let registry = registry(store.clone())?;
+        let registry = registry(store.clone(), data)?;
         // The helper's runner checks plans against the same tools before
         // the UAC prompt.
         let elevated = elevated_runner(app, Arc::new(registry.clone()));

@@ -56,15 +56,54 @@ Need a root that contains projects (the user adds e.g. `C:\Users\0srma\repos`).
 | `system_cleaner_scan` | R | What each cleaner category would free | `core-cleaner` plan | 1 |
 | `system_debloat_state` | R | Tweaks in effect, removable apps | `core-debloat` | 1 |
 | `system_disk_health` | R | SMART summary | `core-metrics` smart | 1 |
-| `system_startup_set` | C, A | Enable/disable a startup entry (HKLM needs admin) | startup set_enabled | 4 |
-| `system_service_set` | C, A | Start/stop or change start type, with the existing backup | services control/set_start_type | 4 |
-| `system_clean` | C, A | Run cleaner categories into the quarantine | cleaner execute | 4 |
-| `system_debloat_apply` | C, A | Apply catalog items (backups kept; Appx removal is marked not undoable) | debloat apply/revert | 4 |
-| `system_power_plan_set` | C | Switch power plan | power_plans set_active | 4 |
-| `system_restore_point` | C, A | Create a restore point | restore_point create | 4 |
+| `system_startup_set` | C, A | Enable/disable a startup entry (HKLM needs admin) | startup set_enabled | 4, built |
+| `system_service_set` | C, A | Start/stop/restart or change start type, with the existing backup | services control/set_start_type | 4, built |
+| `system_clean` | C, A | Run cleaner categories into the quarantine | cleaner execute | 4, built |
+| `system_debloat_apply` | C, A | Apply catalog items (backups kept; Appx removal is marked not undoable) | debloat apply/revert | 4, built |
+| `system_power_plan_set` | C | Switch power plan | power_plans set_active | 4, built |
+| `system_restore_point` | C, A | Create a restore point | restore_point create | 4, built |
 
 Not offered to agents: driver updates, process kill/priority, display colour,
 overlay and widget settings, removing power plans, emptying the Recycle Bin.
+
+### System change tools as built (T4.5)
+
+Code: `crates/core-agents/src/tools/system/change/`. Every Windows call goes
+through `SystemActions` (the real one is `LiveActions`, used only by the app
+and its elevated helper; tests use a fake). The app's data folder comes in as
+`SystemChangeEnv { data_dir }`, given to `register_changes` by
+`default_registry(store, env)`; the app passes `data_dir`, the helper
+`settings::saved_data_dir()`, the same folder.
+
+| Step kind | Arguments → steps | Admin (`needs_admin`) | Undo (journal data) |
+|---|---|---|---|
+| `system.startup_set` | `{id, enabled}`, one step | machine-wide (HKLM) entries, decided at planning from the entry's location | switch back (`before`/`after`); refused if the entry changed since |
+| `system.service_start_type` | `{name, startType?: automatic\|manual\|disabled}` (first) | always | the original start type; the original is also kept in `service-backups.json` (the Services page's backup, same rules) |
+| `system.service_control` | `{name, action?: start\|stop\|restart}` (after the start type) | always | start ↔ stop; a restart is not undoable |
+| `system.clean` | `{categories}`, one step per category, at most 10,000 files each | categories with `requires_admin()` | restore the quarantine ids; refused if a quarantine note points outside the category's folders |
+| `system.debloat_apply` | `{itemIds}`, one step per item | items with the elevated privilege | `DebloatBackups::revert_known(item)`; app (Appx) removal is not undoable |
+| `system.power_plan_set` | `{guid}`, one step | never | the previous active plan |
+| `system.restore_point` | `{description}`, one step | always | none (a safety net, not a change) |
+
+- Planning only reads, and stores the "before" state it saw in the step's
+  parameters (entry enabled, service state and start type, plan time of a
+  clean, item in effect or app installed, active power plan). Each handler
+  reads the live state again before changing anything and refuses with
+  "This changed since you approved it" when it differs: the non-file
+  equivalent of the fingerprints (ADR-004).
+- Refused at planning and again at run time: protected services (Windows
+  needs them; also starting them), drivers' start types, RunOnce entries, the
+  Recycle Bin. Items already in the asked state give a "nothing to change"
+  answer instead of a plan (ADR-005a).
+- A clean is re-planned at run time *as of the planning time*, so only files
+  that were already old enough when the user saw the plan are taken, and
+  never more than the plan showed.
+- Steps that write in the data folder (start types, clean, debloat) refuse if
+  that folder is not a full path or passes through a link or junction, since
+  the helper writes there as administrator.
+- The elevated helper's allowlist (`ELEVATED_KINDS`) is exactly the six kinds
+  that can need admin; a step still runs elevated only when its handler's
+  `needs_admin` is true for it.
 
 ## Shell
 

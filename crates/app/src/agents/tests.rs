@@ -294,7 +294,7 @@ fn connection_info_and_rotation() {
 #[test]
 fn the_registry_has_the_app_tools() {
     let store = Arc::new(AgentStore::open_in_memory().unwrap());
-    let registry = registry(store).unwrap();
+    let registry = registry(store, &std::env::temp_dir()).unwrap();
     let names: Vec<String> = registry.specs().into_iter().map(|s| s.name).collect();
     for name in [
         "roots_list",
@@ -328,7 +328,7 @@ fn a_tool_the_app_no_longer_has_counts_as_a_command() {
     // With the app's tools, `files_move` is a change and its steps run no
     // command.
     let store = Arc::new(AgentStore::open_in_memory().unwrap());
-    let registry = registry(store).unwrap();
+    let registry = registry(store, &std::env::temp_dir()).unwrap();
     let view = PlanView::of(&pending_record(plan()), &[], &registry, false);
     assert_eq!(view.tier, core_agents::Tier::Change);
     assert!(view.steps.iter().all(|s| s.command.is_none()));
@@ -369,7 +369,7 @@ fn a_project_check_shows_its_exact_command() {
     )
     .unwrap();
     let store = Arc::new(AgentStore::open_in_memory().unwrap());
-    let registry = registry(store).unwrap();
+    let registry = registry(store, &std::env::temp_dir()).unwrap();
     let view = PlanView::of(&pending_record(plan), &[], &registry, false);
     assert_eq!(view.tier, core_agents::Tier::Command);
     let command = view.steps[0].command.as_ref().unwrap();

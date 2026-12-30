@@ -53,11 +53,14 @@ pub fn serve_if_asked() {
 /// The helper's tools: the app's own registry ([`super::registry`]), so
 /// the helper knows exactly the tools and step kinds the app knows. The
 /// engine tools get an in-memory store: the helper never opens the agents
-/// database (it only runs step handlers).
+/// database (it only runs step handlers). `data` is the app's data folder
+/// as [`crate::settings::saved_data_dir`] finds it, the same folder the app
+/// passes, so the system change steps use the app's own quarantine and
+/// backups.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn registry() -> Result<ToolRegistry, String> {
+fn registry(data: &std::path::Path) -> Result<ToolRegistry, String> {
     let store = AgentStore::open_in_memory().map_err(|error| error.to_string())?;
-    super::registry(Arc::new(store))
+    super::registry(Arc::new(store), data)
 }
 
 #[cfg(windows)]
@@ -69,7 +72,7 @@ fn helper(args: &[String]) -> i32 {
     ) else {
         return HelperExit::BadArguments.code();
     };
-    let registry = match registry() {
+    let registry = match registry(&data) {
         Ok(registry) => registry,
         Err(error) => {
             // Without tools every step would be refused anyway.
@@ -119,7 +122,9 @@ fn selftest(args: &[String]) -> i32 {
             now,
         )
         .map_err(|e| e.to_string())?;
-        let runner = PipeElevatedRunner::new(Arc::new(registry()?));
+        let data = crate::settings::saved_data_dir()
+            .ok_or("The app's data folder is unknown (no APPDATA).")?;
+        let runner = PipeElevatedRunner::new(Arc::new(registry(&data)?));
         let mut session = runner.open(&plan).map_err(|e| e.to_string())?;
         let journal = session
             .run_step(&plan.steps[0])
@@ -195,9 +200,10 @@ mod tests {
 
     #[test]
     fn the_helper_has_the_app_tools() {
-        let registry = super::registry().unwrap();
+        let data = std::env::temp_dir().join("the-helper-has-the-app-tools");
+        let registry = super::registry(&data).unwrap();
         let store = std::sync::Arc::new(core_agents::AgentStore::open_in_memory().unwrap());
-        let app = crate::agents::registry(store).unwrap();
+        let app = crate::agents::registry(store, &data).unwrap();
         let names = |r: &core_agents::ToolRegistry| {
             r.specs().into_iter().map(|s| s.name).collect::<Vec<_>>()
         };
@@ -207,5 +213,11 @@ mod tests {
             app.step_handlers().kinds()
         );
         assert!(registry.find("files_move").is_some());
+        // The system change tools are there in both, with every kind the
+        // helper's allowlist names.
+        assert!(registry.find("system_service_set").is_some());
+        for kind in core_agents::elevated::allowlist::ELEVATED_KINDS {
+            assert!(registry.step_handler(kind).is_some(), "{kind}");
+        }
     }
 }

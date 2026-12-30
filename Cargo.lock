@@ -776,6 +776,7 @@ name = "core-process"
 version = "1.6.0"
 dependencies = [
  "serde",
+ "serde_json",
  "sysinfo",
  "windows-sys 0.101.0",
 ]

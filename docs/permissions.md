@@ -43,7 +43,16 @@ Privilege levels:
 | Agents: `projects_run_check` (step `projects.run_check`) | L0 | No | Command: Allow showing the exact command line; the project's own check in its folder; never elevated; output capped |
 | Agents: `run_command` (step `shell.run`) | L0 | No | Command: Allow, then a second confirmation with the exact text; PowerShell `-NoProfile -NonInteractive` in an allowed folder; refused while the app is elevated; timeout 120 s (max 30 min); output capped; process tree ended on timeout |
 | Agents: `system_overview`, `system_startup_list`, `system_services_list`, `system_processes_list`, `system_cleaner_scan`, `system_debloat_state`, `system_disk_health` | L0 | n/a | Read; only the listing and planning functions of the pages |
-| Agents: administrator steps | L1 | Per step | One-time elevated helper (`--agent-elevated`) after Allow and one UAC prompt per plan; plan over a user-only named pipe with a nonce, checked against the parent process; only allowlisted step kinds (none yet: system change tools come later), never commands; re-validates, then exits |
+| Agents: `system_startup_set` (step `system.startup_set`), user entries (HKCU Run, Startup folder) | L0 | Yes | Plan + Allow; re-checks the entry is still as planned; undo switches it back |
+| Agents: `system_startup_set` (step `system.startup_set`), machine entries (HKLM Run) | L1 | Yes | Elevated helper; otherwise as above |
+| Agents: `system_service_set` (steps `system.service_start_type`, `system.service_control`) | L1 | Yes (a restart: no) | Elevated helper; protected services refused; original start type saved in `service-backups.json` (shared with the Services page) before the change; undo restores the start type or state |
+| Agents: `system_clean` (step `system.clean`), user categories | L0 | Quarantine | Plan + Allow; files older than an hour at planning time, at most 10,000 per category; undo restores from the quarantine; the Recycle Bin is refused |
+| Agents: `system_clean` (step `system.clean`), Windows folders (Windows temp, Prefetch, Windows Update, Delivery Optimization, logs) | L1 | Quarantine | Elevated helper; otherwise as above; undo refuses quarantine notes that point outside the category's folders |
+| Agents: `system_debloat_apply` (step `system.debloat_apply`), standard items | L0 | Yes / Appx: No | Plan + Allow; backups in `DebloatBackups` first; undo reverts only what the catalog item changes; app removal marked not undoable |
+| Agents: `system_debloat_apply` (step `system.debloat_apply`), elevated items (HKLM, scheduled tasks) | L1 | Yes | Elevated helper; otherwise as above |
+| Agents: `system_power_plan_set` (step `system.power_plan_set`) | L0 | Yes | Plan + Allow; undo switches back to the previous plan |
+| Agents: `system_restore_point` (step `system.restore_point`) | L1 | n/a | Elevated helper; a safety net, never undone |
+| Agents: administrator steps | L1 | Per step | One-time elevated helper (`--agent-elevated`) after Allow and one UAC prompt per plan; plan over a user-only named pipe with a nonce, checked against the parent process; only allowlisted step kinds (`system.startup_set`, `system.service_control`, `system.service_start_type`, `system.clean`, `system.debloat_apply`, `system.restore_point`) whose handler needs admin for that step, never commands; re-validates, then exits |
 | Disable Defender / security policy | **L2** | — | **Never implemented** |
 
 > This table is maintained by hand today and will be generated from operation IDs

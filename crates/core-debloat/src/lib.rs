@@ -334,8 +334,35 @@ impl DebloatBackups {
     /// Revert one item: every backed-up value is restored in reverse order.
     /// Returns true when something was restored.
     pub fn revert(&self, item_id: &str) -> Result<bool, DebloatError> {
+        self.revert_where(item_id, |_| true)
+    }
+
+    /// [`revert`](Self::revert), but only when every saved backup of the item
+    /// is one that applying it from the catalog makes (the same registry
+    /// values, keys below the keys it deletes, its scheduled tasks). The
+    /// backup file sits in a folder the user can write, so the agents'
+    /// elevated helper never writes what a changed file says beyond that.
+    /// Refuses before anything is restored.
+    pub fn revert_known(&self, item_id: &str) -> Result<bool, DebloatError> {
+        self.revert_where(item_id, |backup| backup_fits_catalog(item_id, backup))
+    }
+
+    fn revert_where(
+        &self,
+        item_id: &str,
+        fits: impl Fn(&DebloatBackup) -> bool,
+    ) -> Result<bool, DebloatError> {
         let _guard = change_lock();
         let mut backups = self.load_for_change()?;
+        if let Some(odd) = backups
+            .iter()
+            .find(|backup| backup.item_id == item_id && !fits(backup))
+        {
+            return Err(DebloatError::Registry(format!(
+                "the saved backup of {item_id} names {}, which the item never changes; nothing was reverted",
+                odd.key
+            )));
+        }
         let mut restored = 0;
         while let Some(index) = backups.iter().rposition(|backup| backup.item_id == item_id) {
             let backup = backups.remove(index);
@@ -361,6 +388,32 @@ impl DebloatBackups {
 fn change_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     LOCK.lock().unwrap_or_else(|held| held.into_inner())
+}
+
+/// Whether `backup` is one that applying `item_id` from the catalog makes:
+/// a registry value it writes, a value below a key it deletes, or one of its
+/// scheduled tasks. Case-insensitive, as Windows compares keys.
+pub fn backup_fits_catalog(item_id: &str, backup: &DebloatBackup) -> bool {
+    if let Some(task) = backup.key.strip_prefix(TASK_PREFIX) {
+        return extras_file()
+            .tasks
+            .iter()
+            .filter(|entry| entry.id == item_id)
+            .flat_map(|entry| &entry.tasks)
+            .any(|path| path.eq_ignore_ascii_case(task));
+    }
+    let key = with_hive(item_id, &backup.key).to_ascii_lowercase();
+    all_features()
+        .filter(|feature| feature.id == item_id)
+        .flat_map(|feature| &feature.apply)
+        .any(|change| {
+            let target = change.key.to_ascii_lowercase();
+            if change.value == "deleteKey" {
+                key == target || key.starts_with(&format!("{target}\\"))
+            } else {
+                key == target && backup.value_name.eq_ignore_ascii_case(&change.name)
+            }
+        })
 }
 
 /// Backups of whole keys made before 1.5.3 lack the hive. It is the one of the
@@ -1289,6 +1342,61 @@ mod tests {
 
         registry::delete_key(key).unwrap();
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn only_backups_the_catalog_makes_are_reverted_by_revert_known() {
+        let (id, key, name) = all_features()
+            .find_map(|feature| {
+                let change = feature.apply.iter().find(|c| c.value != "deleteKey")?;
+                Some((feature.id.clone(), change.key.clone(), change.name.clone()))
+            })
+            .unwrap();
+        let backup = |key: &str, value_name: &str| DebloatBackup {
+            id: format!("{id}-1-0"),
+            item_id: id.clone(),
+            applied_at_ms: 1,
+            key: key.to_owned(),
+            value_name: value_name.to_owned(),
+            original: Some("raw:4:00000000".to_owned()),
+        };
+        assert!(backup_fits_catalog(&id, &backup(&key, &name)));
+        assert!(backup_fits_catalog(
+            &id,
+            &backup(&key.to_ascii_uppercase(), &name)
+        ));
+        assert!(!backup_fits_catalog(&id, &backup(&key, "SomethingElse")));
+        let elsewhere = r"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\Elsewhere";
+        assert!(!backup_fits_catalog(&id, &backup(elsewhere, &name)));
+        assert!(!backup_fits_catalog("another-item", &backup(&key, &name)));
+        let task = extras_file().tasks.first().unwrap();
+        let task_backup = DebloatBackup {
+            item_id: task.id.clone(),
+            key: format!("{TASK_PREFIX}{}", task.tasks[0]),
+            ..backup("", "")
+        };
+        assert!(backup_fits_catalog(&task.id, &task_backup));
+        let odd_task = DebloatBackup {
+            key: format!("{TASK_PREFIX}\\Some\\Other\\Task"),
+            ..task_backup
+        };
+        assert!(!backup_fits_catalog(&task.id, &odd_task));
+
+        // A file naming a value the item never changes: nothing is reverted
+        // (and nothing is written to the registry or the file).
+        let dir = std::env::temp_dir().join(format!("debloat-known-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let backups = DebloatBackups::open(&dir);
+        let list = vec![backup(&key, &name), backup(elsewhere, &name)];
+        backups.save(&list).unwrap();
+        let before = std::fs::read(backups.path()).unwrap();
+        let error = backups.revert_known(&id).unwrap_err().to_string();
+        assert!(error.contains("never changes"), "{error}");
+        assert_eq!(std::fs::read(backups.path()).unwrap(), before);
+        // Nothing saved for an item: nothing to revert, nothing refused.
+        assert!(!backups.revert_known("no-such-item").unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

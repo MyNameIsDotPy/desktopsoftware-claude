@@ -2,8 +2,8 @@ crates/core-agents/src/tools/system/
 ====================================
 
 Read-only tools over the app's own system features (task T1.7). They call
-only the listing and planning functions the app's pages call; nothing here
-changes the system.
+only the listing and planning functions the app's pages call; nothing in this
+folder changes the system (the change tools are in change/).
 
   mod.rs          register(), the shared spec and result helpers
   source.rs       SystemSource (the Windows calls, behind a trait) and
@@ -18,5 +18,7 @@ changes the system.
   debloat.rs      system_debloat_state    (category, limit, includeDescriptions)
   disk_health.rs  system_disk_health
   fake.rs         the fake SystemSource the unit tests use
+  change/         the Change-tier system tools (startup, services, clean,
+                  debloat, power plan, restore point); see change/README.txt
 
 Live tests against the real system: crates/core-agents/tests/system_live.rs.
