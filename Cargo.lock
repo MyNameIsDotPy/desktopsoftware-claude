@@ -570,6 +570,8 @@ dependencies = [
 name = "core-agents"
 version = "1.6.0"
 dependencies = [
+ "core-cleaner",
+ "core-files",
  "rusqlite",
  "serde",
  "serde_json",
@@ -577,6 +579,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "uuid",
+ "windows",
 ]
 
 [[package]]

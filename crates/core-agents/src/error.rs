@@ -62,7 +62,13 @@ mod tests {
             ToolError::NotFound("The tool \"x\"".into()).to_string(),
             "The tool \"x\" was not found."
         );
-        let policy: ToolError = PolicyError::NotImplemented.into();
-        assert!(policy.to_string().starts_with("The path policy"));
+        let policy: ToolError = PolicyError::OutsideRoots {
+            path: PathBuf::from(r"C:\x"),
+        }
+        .into();
+        assert_eq!(
+            policy.to_string(),
+            r"C:\x is outside the folders agents may use."
+        );
     }
 }

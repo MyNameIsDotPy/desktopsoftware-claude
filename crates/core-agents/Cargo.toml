@@ -9,6 +9,10 @@ repository.workspace = true
 description = "Agent automation engine: tools, plans, path policy and registry (no Tauri)."
 
 [dependencies]
+# Path normalisation, containment and reparse-point checks (ADR-008).
+core-cleaner = { path = "../core-cleaner" }
+# `is_system_dir` (ADR-008).
+core-files = { path = "../core-files" }
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
@@ -18,3 +22,14 @@ sha2 = "0.11"
 thiserror.workspace = true
 # Random plan and run ids (v4). Already in the dependency tree through Tauri.
 uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+# Known Folder paths, long/short names, attributes and final paths for the
+# path policy (Win32_Security only for CreateFileW's signature).
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+] }
