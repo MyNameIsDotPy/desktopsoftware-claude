@@ -217,7 +217,9 @@ fn opencode_merge_keeps_everything_else_and_updates_ours() {
 #[test]
 fn opencode_refuses_what_it_cannot_read() {
     for bad in [
-        "{ // comment\n }",
+        "{ broken",
+        "{\"a\": 1 \"b\": 2}",
+        "{'a': 1}",
         "[1,2]",
         "{\"mcp\": 5}",
         "{\"mcp\": {\"servers\": []}}",
@@ -225,6 +227,58 @@ fn opencode_refuses_what_it_cannot_read() {
         assert!(opencode::merge(Some(bad), URL, TOKEN).is_err(), "{bad}");
     }
     assert!(opencode::remove("not json").is_err());
+}
+
+/// A config as a person writes it: comments, their own key order, trailing
+/// commas, odd indentation.
+const HAND_WRITTEN: &str = "// my OpenCode setup\n{\n    \"providers\": { \"ollama\": {\"url\": \"http://127.0.0.1:11434\"} },  // local\n  \"plugins\":[\"b\",\"a\",],\n\t\"mcp\": {\n      \"servers\": {\n          \"gdrive\": { \"type\": \"remote\", \"url\": \"https://x\" },\n          /* keep this */ \"zeta\": {\"type\":\"remote\",\"url\":\"https://z\"},\n      },\n   },\n   \"agent\": {}\n}\n";
+
+#[test]
+fn opencode_edits_only_our_entry_in_a_hand_written_file() {
+    let connected = opencode::merge(Some(HAND_WRITTEN), URL, TOKEN).unwrap();
+    assert_eq!(opencode::configured_url(&connected).as_deref(), Some(URL));
+    // Everything else is byte for byte the same: the original survives as
+    // the file with our entry taken out, and every original line is there.
+    for line in HAND_WRITTEN.lines() {
+        assert!(
+            connected.contains(line.trim_end()),
+            "lost line: {line:?}\n---\n{connected}"
+        );
+    }
+    let disconnected = opencode::remove(&connected).unwrap().unwrap();
+    assert_eq!(disconnected, HAND_WRITTEN);
+    // Replacing our entry (a new port) changes only it as well.
+    let moved = opencode::merge(Some(&connected), "http://127.0.0.1:47616/mcp", TOKEN).unwrap();
+    assert_eq!(opencode::remove(&moved).unwrap().unwrap(), HAND_WRITTEN);
+}
+
+#[test]
+fn opencode_file_round_trip_restores_the_exact_bytes() {
+    let folder = scratch("bytes");
+    let path = folder.join("opencode.json");
+    std::fs::write(&path, HAND_WRITTEN).unwrap();
+    opencode::connect_file(&path, URL, TOKEN).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(opencode::backup_path(&path)).unwrap(),
+        HAND_WRITTEN
+    );
+    opencode::disconnect_file(&path).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), HAND_WRITTEN);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn opencode_creates_mcp_and_servers_when_missing() {
+    let original = "{\n  // only providers\n  \"providers\": {},\n}\n";
+    let connected = opencode::merge(Some(original), URL, TOKEN).unwrap();
+    assert!(
+        connected.starts_with("{\n  // only providers\n  \"providers\": {},\n"),
+        "{connected}"
+    );
+    assert_eq!(opencode::configured_url(&connected).as_deref(), Some(URL));
+    let tree = jsonc_parser::cst::CstRootNode::parse(&connected, &Default::default()).unwrap();
+    let value: Value = tree.to_serde_value().unwrap();
+    assert_eq!(value["mcp"]["servers"]["utility"]["codemode"], json!(false));
 }
 
 #[test]

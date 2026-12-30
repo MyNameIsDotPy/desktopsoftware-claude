@@ -210,16 +210,19 @@ interface ClientView {
   `mcp:opencode`); connecting again replaces it and revokes the old one.
   Claude Code: `claude mcp add --transport http --scope user utility <url>
   --header "Authorization: Bearer <token>"` (an existing entry is removed
-  first). OpenCode: `mcp.servers.utility` in `opencode.json` (backup
-  `opencode.json.before-utility` made once; a file that doesn't parse is
-  refused; the file is rewritten pretty-printed with keys in alphabetical
-  order). Takes a few seconds; audited (`agents.connect`, actor `user`).
+  first). OpenCode: `mcp.servers.utility` in `opencode.json`, edited in place
+  (JSONC with comments and trailing commas is fine; only our entry changes,
+  every other byte stays; backup `opencode.json.before-utility` made once;
+  a file that doesn't parse is refused). Takes a few seconds; audited
+  (`agents.connect`, actor `user`).
 - **`agents_disconnect`** removes only the `utility` entry and revokes the
   client's token, also when the client's config could not be changed (the
   error is returned). Audited (`agents.disconnect`).
 - When the server starts on another port than a client the app connected
   uses, that client is moved to the new URL with its token before
-  `agents://server` is sent. Clients the app did not connect are left alone.
+  `agents://server` is sent. Clients the app did not connect are never
+  touched; the Connections card tells the new address for them when
+  `server.port` differs from `settings.agents.mcpPort`.
 - `agents_clients` runs `claude --version`, `claude mcp get utility` and
   `opencode --version` / `opencode debug paths` (hidden, with timeouts):
   call it when the card is shown, not in a loop.

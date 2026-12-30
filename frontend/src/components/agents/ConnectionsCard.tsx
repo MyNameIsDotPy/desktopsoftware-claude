@@ -2,7 +2,9 @@ import { Link2, Link2Off, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { invoke } from '../../lib/bridge';
 import { messageOf } from '../../lib/errors';
+import { useAgentsStore } from '../../stores/agentsStore';
 import { notify } from '../../stores/notificationStore';
+import { useSettingsStore } from '../../stores/settingsStore';
 import type { ClientKind, ClientView } from '../../types/agentClients';
 import { Button, IconButton } from '../ui/Button';
 import { StatusDot } from '../ui/Display';
@@ -19,6 +21,10 @@ function stateLine(client: ClientView): string {
 export function ConnectionsCard() {
   const [clients, setClients] = useState<ClientView[] | null>(null);
   const [busy, setBusy] = useState<ClientKind | 'all' | null>(null);
+  const server = useAgentsStore((s) => s.status?.server);
+  const configuredPort = useSettingsStore((s) => s.settings?.agents.mcpPort);
+  // The configured port was taken: the server took the next free one.
+  const movedUrl = server?.running && server.port !== null && configuredPort !== undefined && server.port !== configuredPort ? server.url : null;
 
   const load = useCallback(async () => {
     setBusy('all');
@@ -52,6 +58,12 @@ export function ConnectionsCard() {
       subtitle="Adds the app’s tools to Claude Code or OpenCode, each with a token of its own. Disconnecting stops that token at once."
       actions={<IconButton icon={RefreshCw} label="Check again" onClick={() => void load()} disabled={busy !== null} />}
     >
+      {movedUrl && (
+        <p role="status" className="mb-3 text-[12px]" style={{ color: 'var(--warn)' }}>
+          The server runs on port {server?.port} because port {configuredPort} was taken. Clients connected here were moved. Clients you set up yourself need the
+          new address: <span className="break-all font-mono">{movedUrl}</span>
+        </p>
+      )}
       {!clients ? (
         <p className="text-[12.5px] text-muted">Checking…</p>
       ) : (

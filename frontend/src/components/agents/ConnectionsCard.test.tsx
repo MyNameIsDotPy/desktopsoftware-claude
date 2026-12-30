@@ -2,8 +2,11 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '../../lib/bridge';
+import { useAgentsStore } from '../../stores/agentsStore';
 import { useNotifications } from '../../stores/notificationStore';
+import { useSettingsStore } from '../../stores/settingsStore';
 import type { ClientView } from '../../types/agentClients';
+import type { AppSettings } from '../../types/models';
 import { ConnectionsCard } from './ConnectionsCard';
 
 vi.mock('../../lib/bridge', () => ({ invoke: vi.fn() }));
@@ -54,6 +57,20 @@ describe('ConnectionsCard', () => {
     await user.click(screen.getByRole('button', { name: 'Disconnect Claude Code' }));
     await waitFor(() => expect(call).toHaveBeenCalledWith('agents_disconnect', { client: 'claudeCode' }));
     expect(await screen.findByRole('button', { name: 'Connect Claude Code' })).toBeInTheDocument();
+  });
+
+  it('tells the new address when the configured port was taken', async () => {
+    call.mockImplementation(async (command: string) => (command === 'agents_clients' ? [claude] : null));
+    useSettingsStore.setState({ settings: { agents: { roots: [], mcpPort: 47615, approvalWaitMinutes: 10, enabled: true } } as unknown as AppSettings });
+    useAgentsStore.setState({
+      status: {
+        available: true, error: null, enabled: true, url: 'http://127.0.0.1:47616/mcp', roots: [], skippedRoots: [], pendingCount: 0,
+        server: { enabled: true, running: true, port: 47616, url: 'http://127.0.0.1:47616/mcp', error: null },
+      },
+    });
+    render(<ConnectionsCard />);
+    expect(await screen.findByRole('status')).toHaveTextContent('Clients you set up yourself need the new address: http://127.0.0.1:47616/mcp');
+    useAgentsStore.setState({ status: null });
   });
 
   it('says why connecting failed', async () => {

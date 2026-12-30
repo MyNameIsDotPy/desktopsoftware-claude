@@ -11,19 +11,22 @@
 //!   "oauth": false, "codemode": false } } }
 //! ```
 //!
-//! Rules: every other key is kept; a file that doesn't parse as a JSON
-//! object is never touched; before the first change the file is copied
+//! The file is edited in place with a concrete syntax tree
+//! (`jsonc-parser`): only `mcp.servers.utility` is inserted, replaced or
+//! removed (with `mcp` and `servers` created when missing); every other
+//! byte, including comments, key order, trailing commas and indentation,
+//! stays as it was. JSONC (comments, trailing commas) is accepted, as
+//! OpenCode accepts it; anything else that doesn't parse, or isn't an
+//! object, is never touched. Before the first change the file is copied
 //! once to `opencode.json.before-utility`; writes are all or nothing (a temp
-//! file, then a rename). Disconnecting removes only `mcp.servers.utility`.
-//!
-//! Limitation: the file is rewritten by `serde_json`, pretty-printed with
-//! two spaces and with object keys in alphabetical order; comments are not
-//! supported (such a file doesn't parse and is refused).
+//! file, then a rename).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use serde_json::{Map, Value, json};
+use jsonc_parser::ParseOptions;
+use jsonc_parser::cst::{CstInputValue, CstObject, CstRootNode};
+use serde_json::Value;
 
 use super::{Runner, SERVER_NAME, VERSION_TIMEOUT, bearer};
 
@@ -66,71 +69,94 @@ pub fn config_path(runner: &dyn Runner, opencode: Option<&Path>) -> Option<PathB
 }
 
 /// The entry for `url` and `token`.
-pub fn entry(url: &str, token: &str) -> Value {
-    json!({
-        "type": "remote",
-        "url": url,
-        "headers": { "Authorization": bearer(token) },
-        "oauth": false,
-        "codemode": false,
-    })
+pub fn entry(url: &str, token: &str) -> CstInputValue {
+    let text = |value: &str| CstInputValue::String(value.to_string());
+    CstInputValue::Object(vec![
+        ("type".into(), text("remote")),
+        ("url".into(), text(url)),
+        (
+            "headers".into(),
+            CstInputValue::Object(vec![("Authorization".into(), text(&bearer(token)))]),
+        ),
+        ("oauth".into(), CstInputValue::Bool(false)),
+        ("codemode".into(), CstInputValue::Bool(false)),
+    ])
 }
 
-fn parse(text: &str) -> Result<Map<String, Value>, String> {
-    match serde_json::from_str::<Value>(text) {
-        Ok(Value::Object(map)) => Ok(map),
-        Ok(_) => Err("The OpenCode config is not a JSON object, so it was left as it is.".into()),
-        Err(error) => Err(format!(
-            "The OpenCode config could not be read ({error}), so it was left as it is. Fix it or remove the comments, then try again."
-        )),
+/// JSONC as OpenCode reads it: comments and trailing commas, nothing looser.
+fn options() -> ParseOptions {
+    ParseOptions {
+        allow_comments: true,
+        allow_trailing_commas: true,
+        allow_loose_object_property_names: false,
+        allow_missing_commas: false,
+        allow_single_quoted_strings: false,
+        allow_hexadecimal_numbers: false,
+        allow_unary_plus_numbers: false,
+        allow_bare_decimal_point_numbers: false,
+        allow_non_finite_numbers: false,
+        allow_extended_string_escapes: false,
     }
 }
 
+/// The tree of `text` and its root object.
+fn parse(text: &str) -> Result<(CstRootNode, CstObject), String> {
+    let root = CstRootNode::parse(text, &options()).map_err(|error| {
+        format!("The OpenCode config could not be read ({error}), so it was left as it is. Fix it, then try again.")
+    })?;
+    let object = match root.value() {
+        None => root.object_value_or_set(),
+        Some(_) => root
+            .object_value()
+            .ok_or("The OpenCode config is not a JSON object, so it was left as it is.")?,
+    };
+    Ok((root, object))
+}
+
 /// The config text with `mcp.servers.utility` set; `text` is `None` for a
-/// new file. Refuses text that isn't a JSON object, and an `mcp` or
-/// `mcp.servers` that isn't an object.
+/// new file. Refuses text that doesn't parse, isn't an object, or has an
+/// `mcp` or `mcp.servers` that isn't an object.
 pub fn merge(text: Option<&str>, url: &str, token: &str) -> Result<String, String> {
-    let mut root = match text {
-        Some(text) if !text.trim().is_empty() => parse(text)?,
-        _ => Map::new(),
-    };
-    let mcp = root
-        .entry("mcp")
-        .or_insert_with(|| Value::Object(Map::new()));
-    let Value::Object(mcp) = mcp else {
-        return Err("The OpenCode config has an \"mcp\" value that is not an object, so it was left as it is.".into());
-    };
+    let (root, object) = parse(text.unwrap_or(""))?;
+    let mcp = object.object_value_or_create("mcp").ok_or(
+        "The OpenCode config has an \"mcp\" value that is not an object, so it was left as it is.",
+    )?;
     let servers = mcp
-        .entry("servers")
-        .or_insert_with(|| Value::Object(Map::new()));
-    let Value::Object(servers) = servers else {
-        return Err("The OpenCode config has an \"mcp.servers\" value that is not an object, so it was left as it is.".into());
-    };
-    servers.insert(SERVER_NAME.into(), entry(url, token));
-    to_text(&Value::Object(root))
+        .object_value_or_create("servers")
+        .ok_or("The OpenCode config has an \"mcp.servers\" value that is not an object, so it was left as it is.")?;
+    match servers.get(SERVER_NAME) {
+        Some(existing) => existing.set_value(entry(url, token)),
+        None => {
+            servers.append(SERVER_NAME, entry(url, token));
+        }
+    }
+    let mut out = root.to_string();
+    if text.is_none_or(|t| t.trim().is_empty()) && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    Ok(out)
 }
 
 /// The config text without `mcp.servers.utility`, or `None` when it has no
 /// such entry (nothing to write).
 pub fn remove(text: &str) -> Result<Option<String>, String> {
-    let mut root = parse(text)?;
-    let removed = root
-        .get_mut("mcp")
-        .and_then(Value::as_object_mut)
-        .and_then(|mcp| mcp.get_mut("servers"))
-        .and_then(Value::as_object_mut)
-        .and_then(|servers| servers.remove(SERVER_NAME))
-        .is_some();
-    if !removed {
+    let (root, object) = parse(text)?;
+    let Some(ours) = object
+        .object_value("mcp")
+        .and_then(|mcp| mcp.object_value("servers"))
+        .and_then(|servers| servers.get(SERVER_NAME))
+    else {
         return Ok(None);
-    }
-    to_text(&Value::Object(root)).map(Some)
+    };
+    ours.remove();
+    Ok(Some(root.to_string()))
 }
 
 /// The URL of `mcp.servers.utility`, if the text has that entry.
 pub fn configured_url(text: &str) -> Option<String> {
-    let root = parse(text).ok()?;
-    let utility = root.get("mcp")?.get("servers")?.get(SERVER_NAME)?;
+    let (root, _) = parse(text).ok()?;
+    let value = root.to_serde_value()?;
+    let utility = value.get("mcp")?.get("servers")?.get(SERVER_NAME)?;
     Some(
         utility
             .get("url")
@@ -138,15 +164,6 @@ pub fn configured_url(text: &str) -> Option<String> {
             .unwrap_or_default()
             .to_string(),
     )
-}
-
-fn to_text(value: &Value) -> Result<String, String> {
-    serde_json::to_string_pretty(value)
-        .map(|mut text| {
-            text.push('\n');
-            text
-        })
-        .map_err(|error| format!("The OpenCode config could not be written: {error}."))
 }
 
 /// The one-time backup path next to `path`.
