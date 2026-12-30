@@ -570,11 +570,19 @@ dependencies = [
 name = "core-agents"
 version = "1.6.0"
 dependencies = [
+ "core-cleaner",
+ "core-debloat",
+ "core-metrics",
+ "core-model",
+ "core-process",
+ "core-system",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "sysinfo",
  "thiserror 2.0.21",
  "uuid",
+ "wmi",
 ]
 
 [[package]]
