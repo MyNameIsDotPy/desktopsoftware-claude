@@ -6,4 +6,5 @@
 //! adds its tools and step handlers to a [`ToolRegistry`](crate::ToolRegistry).
 
 pub mod files;
+pub mod projects;
 pub mod system;
