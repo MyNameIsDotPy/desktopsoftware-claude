@@ -72,6 +72,44 @@ spike T2.1 against OpenCode 2.4). Ollama: only the registry's tools exist.
 runner whose CLI changes its flags fails closed: if the lock-down cannot be
 verified (`--help` probe), the runner is unavailable with a readable reason.
 
+**Verified form (spike T2.1, #15).**
+
+*OpenCode 2.4.2*, verified live: every built-in (`shell`, `read`, `write`,
+`edit`, `execute`, `webfetch`, `subagent`) answered "No tool named … available"
+and changed nothing, and the MCP tool worked.
+- No files: the config goes in env `OPENCODE_CONFIG_CONTENT`, with
+  `OPENCODE_DISABLE_PROJECT_CONFIG=1`.
+- `opencode run --standalone --archived --format json -m <provider/model>
+  --agent utility-locked`, prompt on stdin. `--standalone` is required: the
+  background service doesn't see the env. `-m` is always passed, because the
+  default free model can hit its limit (429).
+- Agent permissions: deny `*`, then one explicit allow per tool
+  (`utility_files_list`, ...), not `utility_*`, so a future built-in named
+  `utility_…` can't slip in. The last matching rule wins.
+- Server: `{"type":"remote","url":…,"headers":{"Authorization":"Bearer …"},
+  "oauth":false,"codemode":false}`. `codemode:false` is needed; otherwise MCP
+  tools are only reachable through `execute`, which the deny removes.
+- Stream: one JSON object per line with `type` (`step_start`, `tool_use`,
+  `text`, `step_finish`, `error`). The turn ends at the last `step_finish` with
+  reason `stop`. There are hard timeouts and the process tree is killed,
+  because 2 of about 10 test runs stalled.
+
+*Claude Code 2.1.330*, from `--help` and the installed files only, not run:
+`-p --output-format stream-json --verbose --strict-mcp-config --mcp-config
+'{"mcpServers":{"utility":{"type":"http","url":…,"headers":{"Authorization":"Bearer
+…"},"alwaysLoad":true,"timeout":<ms>}}}' --tools "" --allowedTools
+"mcp__utility__*" --disallowedTools <built-ins> --permission-mode dontAsk`,
+prompt on stdin, `MCP_TOOL_TIMEOUT` set above the approval wait.
+- `--verbose` is required with stream-json.
+- `--tools ""` turns the built-ins off; `dontAsk` denies anything not allowed.
+- `alwaysLoad` keeps the tools from being deferred.
+- Not yet verified: whether `--tools ""` also removes ToolSearch, and the real
+  stream-json format. The parser is built from documented samples and the
+  stand-ins.
+- Connecting: `claude mcp add --transport http --scope user utility <url>
+  --header "Authorization: Bearer <t>"`, and `claude mcp remove --scope user
+  utility`.
+
 ## ADR-007 Administrator actions run in a one-time elevated helper
 
 **Context.** Product decision; restarting the app would kill running agents.
