@@ -19,9 +19,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::plan::Planner;
-use super::{Attrs, count, is_within, key, meta, name_of, os, parse, same_path, spec, walk};
+use super::{Env, count, is_within, key, meta, name_of, os, parse, same_path, spec, walk};
 use crate::error::ToolError;
-use crate::tool::{Tier, Tool, ToolCtx, ToolOutcome, ToolSpec};
+use crate::tool::{Tier, Tool, ToolCtx, ToolOutcome, ToolResult, ToolSpec};
 
 /// How to sort.
 #[derive(Debug, Clone, Deserialize)]
@@ -167,11 +167,11 @@ struct SortArgs {
 /// `files_sort`.
 pub struct SortTool {
     spec: ToolSpec,
-    attrs: Attrs,
+    env: Env,
 }
 
 impl SortTool {
-    pub(super) fn new(attrs: Attrs) -> Self {
+    pub(super) fn new(env: Env) -> Self {
         let spec = spec(
             "files_sort",
             "Sort a folder",
@@ -202,7 +202,7 @@ impl SortTool {
                 "additionalProperties": false
             }),
         );
-        Self { spec, attrs }
+        Self { spec, env }
     }
 }
 
@@ -251,7 +251,7 @@ impl Tool for SortTool {
         })?;
         files.sort_by_key(|(path, _)| key(path));
 
-        let mut planner = Planner::new(ctx, &self.attrs);
+        let mut planner = Planner::new(ctx, &self.env);
         let mut skipped_denied = counts.denied;
         let mut no_date = 0u64;
         let mut in_place = 0u64;
@@ -296,16 +296,27 @@ impl Tool for SortTool {
             planner.move_into(path, dir, &name_of(path))?;
         }
         if planner.len() == 0 {
-            return Err(ToolError::Failed(format!(
-                "Nothing to sort in {}: {} already in place, {} skipped.",
-                folder.display(),
-                count(
-                    usize::try_from(in_place).unwrap_or(usize::MAX),
-                    "file is",
-                    "files are"
+            // Nothing to change: an answer, not an error and not a plan
+            // (ADR-005a).
+            let skipped = skipped_denied + no_date;
+            return Ok(ToolOutcome::Done(ToolResult {
+                summary: format!(
+                    "Nothing to sort in {}: {} already in place, {} skipped.",
+                    folder.display(),
+                    count(
+                        usize::try_from(in_place).unwrap_or(usize::MAX),
+                        "file is",
+                        "files are"
+                    ),
+                    skipped
                 ),
-                skipped_denied + no_date
-            )));
+                data: json!({
+                    "folder": folder,
+                    "nothingToDo": true,
+                    "inPlace": in_place,
+                    "skipped": skipped,
+                }),
+            }));
         }
         let new_dirs = planner.created_count();
         let summary = format!(

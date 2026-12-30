@@ -56,6 +56,11 @@ const WRITE_DENIED_DIRS: &[(&str, &str)] = &[(
 pub(super) enum Use {
     Read,
     Write,
+    /// Inside a folder that is moved or renamed as a whole (ADR-008,
+    /// "Moving whole folders"): git internals and `.env*` files may go
+    /// along with it, every other denied location may not. Nothing inside
+    /// is read.
+    Carry,
 }
 
 /// The always-denied rules plus extra denied paths given by the app.
@@ -131,7 +136,7 @@ fn secret_file(name: &str, usage: Use) -> Option<&'static str> {
         return Some("it is an SSH key");
     }
     if name == ".env" || name.starts_with(".env.") {
-        if usage == Use::Read && name == ".env.example" {
+        if usage == Use::Carry || (usage == Use::Read && name == ".env.example") {
             return None;
         }
         return Some("environment files hold secrets");
@@ -192,6 +197,42 @@ mod tests {
         assert!(!denied(r"C:\root\proj\environment.txt", Use::Read));
         assert!(!denied(r"C:\root\proj\.config\other", Use::Read));
         assert!(!denied(r"C:\root\Profiles", Use::Read));
+    }
+
+    #[test]
+    fn carried_along_in_a_whole_folder() {
+        // Git internals and environment files go along with their folder.
+        for path in [
+            r"C:\root\proj\.git\HEAD",
+            r"C:\root\proj\.git",
+            r"C:\root\proj\.env",
+            r"C:\root\proj\.env.local",
+            r"C:\root\proj\src\main.rs",
+        ] {
+            assert!(!denied(path, Use::Carry), "{path}");
+        }
+        // Every other denied location never moves.
+        for path in [
+            r"C:\root\proj\.ssh",
+            r"C:\root\proj\AppData\Local",
+            r"C:\root\proj\.claude",
+            r"C:\root\proj\.codex",
+            r"C:\root\proj\.config\opencode",
+            r"C:\root\proj\.t3",
+            r"C:\root\proj\.gnupg",
+            r"C:\root\proj\.aws",
+            r"C:\root\proj\.azure",
+            r"C:\root\proj\.kube",
+            r"C:\root\proj\.docker",
+            r"C:\root\proj\Chrome\User Data",
+            r"C:\root\proj\Firefox\Profiles",
+            r"C:\root\proj\vault.kdbx",
+            r"C:\root\proj\key.pem",
+            r"C:\root\proj\id_ed25519",
+            r"C:\root\proj\$Recycle.Bin",
+        ] {
+            assert!(denied(path, Use::Carry), "{path}");
+        }
     }
 
     #[test]

@@ -6,8 +6,8 @@
 //!
 //! A call runs [`Engine::call_tool`] on a blocking thread with the caller's
 //! source, wait mode and policy snapshot. Its cancel flag is set when the
-//! client disconnects, sends `notifications/cancelled`, or the server shuts
-//! down. While a change waits for the user, the engine's progress ticks
+//! client disconnects, sends `notifications/cancelled`, the server shuts
+//! down, or its token is revoked (checked every 250 ms while it runs). While a change waits for the user, the engine's progress ticks
 //! (every 15 s, ADR-005) become `notifications/progress` when the client
 //! sent a progress token.
 
@@ -30,6 +30,9 @@ use crate::engine::{CallOutcome, Engine};
 use crate::error::ToolError;
 use crate::store::PlanState;
 use crate::tool::{Tier, ToolCtx, ToolSpec};
+
+/// How often a call in flight checks that its token is still valid.
+const REVOKE_POLL: Duration = Duration::from_millis(250);
 
 /// Added to the description of every Change and Command tool.
 pub const CHANGE_SUFFIX: &str =
@@ -185,10 +188,23 @@ impl ServerHandler for McpHandler {
         let cancel = caller.cancel.clone();
         let stopped = ctx.ct.clone();
         let watch_done = finished.clone();
+        let token = caller.token.clone();
         tokio::spawn(async move {
-            tokio::select! {
-                _ = stopped.cancelled() => cancel.store(true, Ordering::SeqCst),
-                _ = watch_done.cancelled() => {}
+            let mut poll = tokio::time::interval(REVOKE_POLL);
+            loop {
+                tokio::select! {
+                    _ = stopped.cancelled() => {
+                        cancel.store(true, Ordering::SeqCst);
+                        break;
+                    }
+                    _ = watch_done.cancelled() => break,
+                    // A revoked token cancels its calls in flight; a waiting
+                    // change is then denied (ADR-002 "As built").
+                    _ = poll.tick() => if token.revoked() {
+                        cancel.store(true, Ordering::SeqCst);
+                        break;
+                    }
+                }
             }
         });
         let _finished = finished.drop_guard();

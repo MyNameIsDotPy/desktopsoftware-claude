@@ -6,7 +6,7 @@ manifests are read only when local and at most 1 MB; programs start through
 CommandRunner (hidden window, no shell, timeout, capped output).
 
   mod.rs        register(), shared spec/path/result helpers
-                (argument parsing is the system tools' args.rs, shared)
+                (argument parsing is ../args.rs, shared)
   runner.rs     CommandSpec, CommandRunner, LiveRunner (timeout, cancel,
                 output tail kept, process tree ended on timeout)
   manifest.rs   project kinds by manifest, safe manifest reading, parsers

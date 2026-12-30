@@ -101,10 +101,13 @@ impl ToolRegistry {
     }
 
     /// Calls tool `name` and checks its outcome: Read tools must answer
-    /// ([`ToolOutcome::Done`]), Change and Command tools must plan
+    /// ([`ToolOutcome::Done`]); Change and Command tools plan
     /// ([`ToolOutcome::Plan`]) with a draft that passes
-    /// [`check_draft`](Self::check_draft). Refuses at once if the run was
-    /// cancelled.
+    /// [`check_draft`](Self::check_draft), or answer
+    /// [`ToolOutcome::Done`] when there is nothing to do ("Nothing to sort
+    /// in Downloads", ADR-005a). That answer changes nothing: planning never
+    /// changes the system, so it opens no way around approval. Refuses at
+    /// once if the run was cancelled.
     pub fn call(
         &self,
         name: &str,
@@ -118,18 +121,14 @@ impl ToolRegistry {
         let spec = tool.spec();
         let outcome = tool.call(ctx, args)?;
         match (&outcome, spec.tier) {
-            (ToolOutcome::Done(_), Tier::Read) => {}
+            // Read answers, and "nothing to do" from a Change or Command tool.
+            (ToolOutcome::Done(_), _) => {}
             (ToolOutcome::Plan(draft), Tier::Change | Tier::Command) => {
                 self.check_draft(spec, draft)?;
             }
             (ToolOutcome::Plan(_), Tier::Read) => {
                 return Err(ToolError::Failed(format!(
                     "The tool \"{name}\" is read-only but returned a plan."
-                )));
-            }
-            (ToolOutcome::Done(_), _) => {
-                return Err(ToolError::Failed(format!(
-                    "The tool \"{name}\" makes changes but returned no plan to approve."
                 )));
             }
         }
@@ -374,11 +373,24 @@ mod tests {
             .unwrap();
         r.register_tool(tool(spec("change_done", Tier::Change, false), done()))
             .unwrap();
+        r.register_tool(tool(spec("command_done", Tier::Command, false), done()))
+            .unwrap();
+        let bad_plan = ToolOutcome::Plan(draft(vec![], false, Undoable::No));
+        r.register_tool(tool(spec("change_bad", Tier::Change, false), bad_plan))
+            .unwrap();
         let ctx = ctx();
         assert!(r.call("read_ok", &ctx, Value::Null).is_ok());
         assert!(r.call("change_ok", &ctx, Value::Null).is_ok());
         assert!(r.call("read_plans", &ctx, Value::Null).is_err());
-        assert!(r.call("change_done", &ctx, Value::Null).is_err());
+        // "Nothing to do" from a Change or Command tool is an answer.
+        assert_eq!(
+            r.call("change_done", &ctx, Value::Null),
+            Ok(done()),
+            "a change tool may say there is nothing to do"
+        );
+        assert_eq!(r.call("command_done", &ctx, Value::Null), Ok(done()));
+        // A plan is still checked.
+        assert!(r.call("change_bad", &ctx, Value::Null).is_err());
         assert!(matches!(
             r.call("missing", &ctx, Value::Null),
             Err(ToolError::NotFound(_))

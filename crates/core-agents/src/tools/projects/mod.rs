@@ -22,12 +22,7 @@
 //! plans; the command runs once the user allows the exact command line,
 //! through the `projects.run_check` step handler.
 
-// The system tools' strict argument parser, compiled here a second time so
-// this task stays inside its own files; moving it to `tools/args.rs` would
-// share one copy (left to the tech lead, it touches `tools/system`).
-#[allow(dead_code, clippy::duplicate_mod)]
-#[path = "../system/args.rs"]
-mod args;
+use super::args;
 mod find;
 mod git;
 mod manifest;

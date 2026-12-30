@@ -29,8 +29,9 @@ pub const STEP_KIND: &str = "projects.run_check";
 const DEFAULT_MINUTES: usize = 10;
 /// Longest run allowed.
 const MAX_MINUTES: usize = 30;
-/// Most bytes kept of each output stream (the end is kept).
-const MAX_OUTPUT: usize = 64 * 1024;
+/// Most bytes kept of each output stream in the journal (the end is kept);
+/// the agent sees the last [`AGENT_STREAM_MAX`](crate::tools::output::AGENT_STREAM_MAX).
+const MAX_OUTPUT: usize = crate::tools::output::KEPT_STREAM_MAX;
 
 /// Whether `name` may be passed to `npm run`: letters, digits and `:._-`,
 /// starting with a letter or digit, at most 64 long. npm on Windows is a
@@ -94,8 +95,8 @@ impl RunCheck {
                  command: `test`, `build` or `lint` (cargo test / cargo build / cargo clippy, \
                  or npm test / npm run build / npm run lint), or the name of a script in \
                  package.json (npm run <name>). The project's own scripts may write inside the \
-                 project. Output is captured (last 64 KB of each stream), with the exit code. \
-                 Never undoable.",
+                 project. The result has the exit code and the last 8 KB of each output \
+                 stream (the app keeps up to 64 KB of each for the user). Never undoable.",
                 serde_json::json!({
                     "type": "object",
                     "properties": {
@@ -417,6 +418,11 @@ impl StepHandler for RunCheckHandler {
     ) -> Result<(), ToolError> {
         Err(ToolError::Failed("A command cannot be undone.".to_owned()))
     }
+
+    /// The last 8 KB of each stream; the journal keeps up to 64 KB.
+    fn agent_result(&self, _step: &Step, journal: &serde_json::Value) -> Option<serde_json::Value> {
+        crate::tools::output::agent_view(journal)
+    }
 }
 
 #[cfg(test)]
@@ -641,6 +647,67 @@ mod tests {
             .unwrap_err();
         assert!(error.to_string().contains("administrator"), "{error}");
         assert!(runner.calls().is_empty());
+    }
+
+    #[test]
+    fn the_agent_gets_8_kb_and_the_journal_keeps_the_full_output() {
+        use crate::approval::WaitMode;
+        use crate::engine::{ApproveOutcome, CallOutcome, Engine, EngineParts, USER_ACTOR};
+        use crate::store::AgentStore;
+
+        let root = TempRoot::new("output");
+        let dir = npm_project(&root);
+        let stdout = format!("first line\n{}", "o".repeat(30_000));
+        let expected = stdout.clone();
+        let runner = Arc::new(FakeRunner::new(move |_| {
+            let mut out = output(1, &expected);
+            out.stderr = "e".repeat(10_000);
+            Ok(out)
+        }));
+        let mut registry = ToolRegistry::new();
+        super::super::register_with(&mut registry, runner, "http://127.0.0.1:1").unwrap();
+        let ctx = root.ctx(Access::Read);
+        let store = Arc::new(AgentStore::open_in_memory().unwrap());
+        let engine = Engine::new(EngineParts::new(
+            Arc::new(registry),
+            store.clone(),
+            ctx.policy.clone(),
+        ));
+        let CallOutcome::Plan(planned) = engine
+            .call_tool(
+                &ctx,
+                "projects_run_check",
+                json!({ "path": dir, "check": "test" }),
+                WaitMode::Queue,
+                &mut |_| {},
+            )
+            .unwrap()
+        else {
+            panic!("expected a plan");
+        };
+        let record = store.get_plan(&planned.plan_id).unwrap().unwrap();
+        let ApproveOutcome::Executed(report) = engine
+            .approve(&planned.plan_id, &record.plan.hash, USER_ACTOR)
+            .unwrap()
+        else {
+            panic!("nobody waits, so it runs here");
+        };
+        let shown = &report.result.as_ref().unwrap()["outputs"][0];
+        assert_eq!(shown["index"], 0);
+        let shown = &shown["output"];
+        assert_eq!(shown["exitCode"], 1);
+        assert_eq!(shown["stdout"].as_str().unwrap().len(), 8 * 1024);
+        assert_eq!(shown["stdoutTruncated"], true);
+        assert_eq!(shown["stderr"].as_str().unwrap().len(), 8 * 1024);
+        assert!(report.result.as_ref().unwrap().to_string().len() < 20 * 1024);
+        // The stored plan result (plan_status) is the agent's copy too.
+        let stored = store.get_plan(&planned.plan_id).unwrap().unwrap();
+        assert_eq!(stored.result, report.result);
+        // The journal keeps everything (up to 64 KB) for the History page.
+        let journal = store.list_journal(&planned.plan_id).unwrap();
+        assert_eq!(journal[0].data["stdout"], stdout);
+        assert_eq!(journal[0].data["stdoutTruncated"], false);
+        assert_eq!(journal[0].data["stderr"].as_str().unwrap().len(), 10_000);
     }
 
     #[test]

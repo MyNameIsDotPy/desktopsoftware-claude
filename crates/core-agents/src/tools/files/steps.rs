@@ -14,8 +14,10 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::plan::{check_cloud_move, check_folder_contents, check_same_drive, kinds};
-use super::{Attrs, meta, name_of, os, same_path};
+use super::plan::{
+    check_cloud_move, check_folder_contents, check_folder_movable, check_same_drive, kinds,
+};
+use super::{Env, meta, name_of, os, same_path};
 use crate::error::ToolError;
 use crate::fingerprint::Fingerprint;
 use crate::plan::Step;
@@ -23,11 +25,9 @@ use crate::step::StepHandler;
 use crate::tool::ToolCtx;
 
 /// The step handlers of this module.
-pub(super) fn handlers(attrs: &Attrs) -> Vec<Arc<dyn StepHandler>> {
+pub(super) fn handlers(env: &Env) -> Vec<Arc<dyn StepHandler>> {
     vec![
-        Arc::new(MoveHandler {
-            attrs: attrs.clone(),
-        }),
+        Arc::new(MoveHandler { env: env.clone() }),
         Arc::new(MkdirHandler),
         Arc::new(RenameHandler),
         Arc::new(RecycleHandler),
@@ -60,12 +60,7 @@ fn same_state(a: &Fingerprint, b: &Fingerprint) -> bool {
 }
 
 /// Moves `from` to `to` after checking everything again.
-fn run_move(
-    ctx: &ToolCtx,
-    attrs: Option<&Attrs>,
-    from: &Path,
-    to: &Path,
-) -> Result<Value, ToolError> {
+fn run_move(ctx: &ToolCtx, env: Option<&Env>, from: &Path, to: &Path) -> Result<Value, ToolError> {
     ctx.check_cancelled()?;
     let from = ctx.check_write(from)?;
     let to = ctx.check_write(to)?;
@@ -82,11 +77,11 @@ fn run_move(
         )));
     }
     check_same_drive(&from, &to)?;
-    if let (Some(attrs), Some(parent)) = (attrs, to.parent()) {
-        check_cloud_move(attrs, &from, parent)?;
+    if let (Some(env), Some(parent)) = (env, to.parent()) {
+        check_cloud_move(&env.attrs, &env.onedrive.user_folders(), &from, parent)?;
     }
     if source.is_dir() {
-        check_folder_contents(ctx, &from)?;
+        check_folder_movable(ctx, &from)?;
     }
     os::move_no_replace(&from, &to)?;
     let after = Fingerprint::take(&to)?;
@@ -129,12 +124,16 @@ fn undo_move(ctx: &ToolCtx, journal: &Value) -> Result<(), ToolError> {
             name_of(&to)
         )));
     }
+    // Something denied may have been put inside the folder since.
+    if now.is_dir {
+        check_folder_movable(ctx, &to)?;
+    }
     os::move_no_replace(&to, &from)
 }
 
 /// Runs `files.move` steps.
 pub struct MoveHandler {
-    attrs: Attrs,
+    env: Env,
 }
 
 #[derive(Deserialize)]
@@ -155,7 +154,7 @@ impl StepHandler for MoveHandler {
 
     fn run(&self, ctx: &ToolCtx, step: &Step) -> Result<Value, ToolError> {
         let p: MoveParams = params(step)?;
-        run_move(ctx, Some(&self.attrs), &p.from, &p.to)
+        run_move(ctx, Some(&self.env), &p.from, &p.to)
     }
 
     fn undo(&self, ctx: &ToolCtx, _step: &Step, journal: &Value) -> Result<(), ToolError> {

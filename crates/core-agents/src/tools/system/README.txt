@@ -8,7 +8,7 @@ changes the system.
   mod.rs          register(), the shared spec and result helpers
   source.rs       SystemSource (the Windows calls, behind a trait) and
                   LiveSource (the real one)
-  args.rs         strict argument parsing with readable errors
+  (argument parsing is ../args.rs, shared with the other tool modules)
   format.rs       sizes, plurals, cutting long texts
   overview.rs     system_overview
   startup.rs      system_startup_list     (limit)
