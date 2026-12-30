@@ -682,7 +682,7 @@ fn every_registry_tool_converts_unchanged() {
 
 // ---------- live ----------
 
-/// Against the local Ollama: `cargo test -p core-agents ollama::tests::live
+/// Against the local Ollama: `cargo test -p core-agents runner::ollama::tests::live
 /// -- --ignored --nocapture`. Model: `OLLAMA_LIVE_MODEL` or the 27B Qwen.
 #[test]
 #[ignore = "needs a running local Ollama with a tools model"]

@@ -1,5 +1,5 @@
-crates/core-agents/src/ollama/
-==============================
+crates/core-agents/src/runner/ollama/
+=====================================
 
 The HTTP client for a local Ollama server (ADR-015, task T3.1), used by the
 app's own tool loop (T3.2). Blocking API over async reqwest on a private
@@ -17,4 +17,4 @@ one-thread tokio runtime (see client.rs for why).
   error.rs      OllamaError, readable sentences
   mock.rs       tests only: a tiny HTTP/1.1 server on 127.0.0.1
   tests.rs      tests against the mock server, plus one ignored live test
-                (cargo test -p core-agents ollama::tests::live -- --ignored)
+                (cargo test -p core-agents runner::ollama::tests::live -- --ignored)
