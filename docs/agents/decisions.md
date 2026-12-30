@@ -139,6 +139,25 @@ Desktop/Documents work. Always denied, even inside a root: `AppData`, `.ssh`,
 Default roots: Downloads, Desktop, Documents (ReadWrite). The user adds
 others, each Read or ReadWrite.
 
+Added after review of T1.2:
+- **OneDrive:** allowed, but nothing is ever downloaded (product decision;
+  Desktop and Documents are OneDrive folders on the owner's PC). Cloud-file
+  reparse points count as ordinary files and folders, while every other
+  reparse point (symlink, junction, mount point) is refused. Agents may list,
+  move and rename online-only files. Tools that read content call
+  `content_is_local` first, which looks at attributes only, and skip
+  online-only files with a reason.
+- **Drive roots:** the system drive's root can't be a root; other drive roots
+  can. `System Volume Information` and `$Recycle.Bin` are always denied.
+- **Root resolution:** a root whose path passes through a link or junction
+  (other than OneDrive) is refused, both when added and when loaded.
+- **Overlap:** overlapping roots are refused.
+- **Re-checking:** `check_write` repeats the root's final-path check on every
+  call, while `check_read` relies on the check made at add and load time.
+  `subst` and mapped network drives fail that check and can't be roots.
+  Listing an online-only OneDrive folder may make OneDrive fetch the folder
+  listing. That is metadata, so it is allowed.
+
 ## ADR-009 Undo journal, manifest first
 
 **Decision.** Each executed step writes its journal record (what, from, to,

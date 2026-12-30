@@ -20,8 +20,8 @@
 //! - [`step`]: [`StepHandler`], implemented by each tool module for its own
 //!   step kinds, and [`StepHandlers`].
 //! - [`registry`]: [`ToolRegistry`], the list of tools and step handlers.
-//! - [`policy`]: [`PathPolicy`], the allowed folders (fails closed until
-//!   task T1.2 implements it).
+//! - [`policy`]: [`PathPolicy`], the allowed folders and the always-denied
+//!   list every path argument is checked against.
 //! - [`store`]: [`AgentStore`], the SQLite database of runs, tool calls,
 //!   plans, the undo journal and saved tasks.
 //! - [`error`]: [`ToolError`], the readable error every tool returns.
@@ -48,12 +48,16 @@ pub mod registry;
 pub mod step;
 pub mod store;
 pub mod tool;
+pub mod tools;
 
 pub use error::ToolError;
 pub use fingerprint::Fingerprint;
 pub use ids::{IdError, PlanId, RunId};
 pub use plan::{PLAN_TTL_MS, Plan, PlanDraft, Step, Undoable};
-pub use policy::{Access, PathPolicy, PolicyError, Root};
+pub use policy::{
+    Access, DeniedList, PathPolicy, PolicyError, PolicySettings, Root, SkippedRoot,
+    content_is_local,
+};
 pub use registry::{RegistryError, ToolRegistry};
 pub use step::{StepHandler, StepHandlers};
 pub use store::{AgentStore, StoreError};
