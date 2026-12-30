@@ -1,0 +1,5 @@
+{"type":"system","subtype":"init","session_id":"standin-session","tools":["mcp__utility__roots_list"],"mcp_servers":[{"name":"utility","status":"connected"}],"permissionMode":"dontAsk"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_standin","name":"mcp__utility__roots_list","input":{}}]},"session_id":"standin-session"}
+#!mcp-call roots_list claude
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Listed the roots."}]},"session_id":"standin-session"}
+{"type":"result","subtype":"success","is_error":false,"result":"Listed the roots.","session_id":"standin-session"}

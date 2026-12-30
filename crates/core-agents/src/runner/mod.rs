@@ -23,6 +23,9 @@
 //!
 //! Everything here is synchronous: the app calls it from a blocking thread.
 
+pub mod claude;
+#[cfg(test)]
+mod claude_tests;
 pub mod guard;
 pub mod launch;
 pub mod ollama;
@@ -46,6 +49,7 @@ use crate::ids::RunId;
 use crate::policy::PathPolicy;
 use crate::tool::RunnerKind;
 
+pub use claude::ClaudeRunner;
 pub use guard::RunGuard;
 pub use launch::Launch;
 pub use opencode::OpenCodeRunner;

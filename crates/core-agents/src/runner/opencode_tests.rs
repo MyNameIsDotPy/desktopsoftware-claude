@@ -51,7 +51,7 @@ fn request(root: &TempRoot, policy: PathPolicy, model: Option<&str>) -> RunReque
     }
 }
 
-fn not_elevated() -> ProcessRunner {
+pub(super) fn not_elevated() -> ProcessRunner {
     ProcessRunner::new().with_elevation(|| false, || Err("not asked".into()))
 }
 
@@ -340,15 +340,15 @@ fn errors_cut_off_answers_and_noise() {
 // ------------------------------------------------------------ availability
 
 /// A probe that answers `--version`, `run --help` and `models` from a script.
-struct FakeProbe {
-    version: Result<Output, String>,
-    help: String,
-    models: String,
-    calls: Mutex<Vec<Vec<String>>>,
+pub(super) struct FakeProbe {
+    pub(super) version: Result<Output, String>,
+    pub(super) help: String,
+    pub(super) models: String,
+    pub(super) calls: Mutex<Vec<Vec<String>>>,
 }
 
 impl FakeProbe {
-    fn new(version: &str, help: &str) -> Self {
+    pub(super) fn new(version: &str, help: &str) -> Self {
         Self {
             version: Ok(Output {
                 code: Some(0),
@@ -537,15 +537,15 @@ fn an_error_event_fails_the_run() {
 }
 
 /// A real MCP server on a test runtime, with the default registry.
-struct LiveServer {
+pub(super) struct LiveServer {
     runtime: tokio::runtime::Runtime,
     running: Option<crate::mcp::RunningServer>,
-    tokens: Arc<TokenTable>,
-    url: String,
+    pub(super) tokens: Arc<TokenTable>,
+    pub(super) url: String,
 }
 
 impl LiveServer {
-    fn start(policy: Arc<PathPolicy>) -> Self {
+    pub(super) fn start(policy: Arc<PathPolicy>) -> Self {
         Self::start_with(policy, |store| {
             crate::tools::default_registry(store).unwrap()
         })

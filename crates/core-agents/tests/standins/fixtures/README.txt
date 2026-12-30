@@ -23,3 +23,17 @@ OpenCode (`--format json`, read by the real OpenCodeParser):
                          after its last step (seen in the spike)
   opencode-error.jsonl   an error event (free-model limit), exit code 1
   opencode-mcp.jsonl     calls roots_list on the real MCP server (#!mcp-call)
+
+Claude Code (`stream-json`, read by the real ClaudeParser). WRITTEN BY HAND
+from Claude Code's documented message types (system/init, assistant,
+user, result), NOT recorded from a live run: no live Claude Code session is
+ever started for this project's tests.
+
+  claude-docs-basic.jsonl          init, thinking + a tool call, its result,
+                                   a failed call, the answer, result success
+  claude-docs-error.jsonl          init, result error_during_execution, exit 1
+  claude-docs-unlocked.jsonl       init listing built-in tools (Bash, Read):
+                                   the run must be stopped at once
+  claude-docs-not-connected.jsonl  init with the utility server failed
+  claude-docs-mcp.jsonl            calls roots_list on the real MCP server
+                                   with the token from --mcp-config
