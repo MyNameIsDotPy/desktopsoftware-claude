@@ -34,7 +34,9 @@ pub fn system_clock() -> Clock {
 /// default, so an implementation overrides only what it shows.
 pub trait EngineEvents: Send + Sync {
     /// A plan was stored and waits for the user.
-    fn plan_submitted(&self, _plan: &Plan) {}
+    /// `interactive`: an agent's call is blocked waiting for the answer
+    /// (false for queued, background plans).
+    fn plan_submitted(&self, _plan: &Plan, _interactive: bool) {}
     /// A pending plan was approved, denied or expired.
     fn plan_decided(&self, _plan_id: &PlanId, _state: PlanState) {}
     /// A step is about to run (its journal row is written).
@@ -62,7 +64,7 @@ impl EngineEvents for NoEvents {}
 )]
 pub enum EngineEvent {
     /// See [`EngineEvents::plan_submitted`].
-    PlanSubmitted { plan_id: PlanId },
+    PlanSubmitted { plan_id: PlanId, interactive: bool },
     /// See [`EngineEvents::plan_decided`].
     PlanDecided { plan_id: PlanId, state: PlanState },
     /// See [`EngineEvents::step_started`].
@@ -107,9 +109,10 @@ impl RecordingEvents {
 }
 
 impl EngineEvents for RecordingEvents {
-    fn plan_submitted(&self, plan: &Plan) {
+    fn plan_submitted(&self, plan: &Plan, interactive: bool) {
         self.push(EngineEvent::PlanSubmitted {
             plan_id: plan.id.clone(),
+            interactive,
         });
     }
     fn plan_decided(&self, plan_id: &PlanId, state: PlanState) {

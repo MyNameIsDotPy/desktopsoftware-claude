@@ -4,6 +4,7 @@
 import { AGENTS_PLAN_DECIDED, AGENTS_PLAN_FINISHED, AGENTS_PLAN_SUBMITTED, AGENTS_SERVER, AGENTS_UNDO_FINISHED, mockEmit } from './events';
 import type {
   AgentsStatus,
+  CommandView,
   ApproveView,
   ConnectionInfo,
   HistoryView,
@@ -15,6 +16,7 @@ import type {
   ServerStatus,
   StepStatus,
   StepView,
+  Tier,
   UndoReport,
 } from '../types/agents';
 import type { AgentRoot } from '../types/models';
@@ -30,12 +32,21 @@ const id = () => {
 };
 const hash = (seed: string) => Array.from({ length: 64 }, (_, i) => '0123456789abcdef'[(seed.charCodeAt(i % seed.length) + i) % 16]).join('');
 
-type StepSpec = [describe: string, risk: Risk, undoable: boolean, status?: StepStatus, error?: string];
+type StepSpec = [describe: string, risk: Risk, undoable: boolean, status?: StepStatus, error?: string | null, command?: CommandView];
 
-function plan(tool: string, actor: string, summary: string, steps: StepSpec[], options: { state?: PlanState; ageMs?: number; needsAdmin?: boolean; error?: string } = {}): PlanView {
+/** The tier the backend reports from the tool's spec (mocked by name here only). */
+const TIERS: Record<string, Tier> = { run_command: 'command', projects_run_check: 'command' };
+
+function plan(
+  tool: string,
+  actor: string,
+  summary: string,
+  steps: StepSpec[],
+  options: { state?: PlanState; ageMs?: number; needsAdmin?: boolean; error?: string; interactive?: boolean } = {},
+): PlanView {
   const planId = id();
   const createdMs = Date.now() - (options.ageMs ?? 5 * MINUTE);
-  const views: StepView[] = steps.map(([describe, risk, undoable, status = 'notRun', error = null], index) => ({
+  const views: StepView[] = steps.map(([describe, risk, undoable, status = 'notRun', error = null, command = null], index) => ({
     index,
     kind: tool.startsWith('files') ? 'files.move' : tool === 'run_command' ? 'shell.run' : 'system.change',
     describe,
@@ -43,6 +54,7 @@ function plan(tool: string, actor: string, summary: string, steps: StepSpec[], o
     undoable,
     status,
     error,
+    command,
   }));
   const undoableCount = views.filter((step) => step.undoable).length;
   const [kind = 'mcp', who = 'mcp'] = actor.split(':');
@@ -50,6 +62,8 @@ function plan(tool: string, actor: string, summary: string, steps: StepSpec[], o
   return {
     planId,
     tool,
+    tier: TIERS[tool] ?? 'change',
+    interactive: state === 'pending' && (options.interactive ?? false),
     summary,
     source: kind === 'agent' ? { kind: 'run', runId: id(), runner: who === 'ollama' ? 'ollama' : who === 'opencode' ? 'openCode' : 'claudeCode' } : { kind: 'external', client: who },
     actor,
@@ -79,7 +93,13 @@ const sortPlan = () =>
 
 let pending: PlanView[] = [
   sortPlan(),
-  plan('run_command', 'mcp:opencode', 'Build the website project', [[`Run \`npm run build\` in ${HOME}\\Projects\\site`, 'high', false]], { ageMs: 2 * MINUTE }),
+  plan(
+    'run_command',
+    'mcp:opencode',
+    'Build the website project',
+    [[`Run \`npm run build\` in ${HOME}\\Projects\\site`, 'high', false, 'notRun', null, { text: 'npm run build', cwd: `${HOME}\\Projects\\site` }]],
+    { ageMs: 2 * MINUTE, interactive: true },
+  ),
   plan('system_service_set', 'agent:ollama:run', 'Stop and disable the Fax service', [
     ['Stop the service “Fax”', 'high', true],
     ['Set the start type of “Fax” to Disabled', 'high', true],
@@ -97,7 +117,7 @@ let history: PlanView[] = [
     [`Move shot-2.png into ${HOME}\\Desktop\\Screenshots`, 'medium', true, 'unsure'],
     [`Move shot-3.png into ${HOME}\\Desktop\\Screenshots`, 'medium', true, 'notRun'],
   ], { state: 'failed', ageMs: 26 * HOUR, error: 'The app stopped while this plan ran; check the steps marked unsure.' }),
-  plan('run_command', 'mcp:claude-code', 'Run the tests of the API project', [[`Run \`cargo test\` in ${HOME}\\Projects\\api`, 'high', false, 'failed', 'The command ended with exit code 101.']], {
+  plan('run_command', 'mcp:claude-code', 'Run the tests of the API project', [[`Run \`cargo test\` in ${HOME}\\Projects\\api`, 'high', false, 'failed', 'The command ended with exit code 101.', { text: 'cargo test', cwd: `${HOME}\\Projects\\api` }]], {
     state: 'failed',
     ageMs: 2 * 24 * HOUR,
     error: 'Step 1 failed: the command ended with exit code 101.',
@@ -125,11 +145,11 @@ function queueDemo() {
   if (demoQueued) return;
   demoQueued = true;
   window.setTimeout(() => {
-    const next = sortPlan();
+    const next = { ...sortPlan(), interactive: true };
     pending = [...pending, next];
     mockEmit(AGENTS_PLAN_SUBMITTED, {
       planId: next.planId, tool: next.tool, summary: next.summary, actor: next.actor, stepCount: next.steps.length,
-      needsAdmin: next.needsAdmin, risk: next.risk, createdMs: next.createdMs, expiresMs: next.expiresMs,
+      needsAdmin: next.needsAdmin, risk: next.risk, createdMs: next.createdMs, expiresMs: next.expiresMs, interactive: next.interactive,
     });
   }, 6000);
 }
@@ -146,6 +166,7 @@ function decide(found: PlanView, state: PlanState, steps: StepStatus | null): Pl
     state,
     decidedMs: Date.now(),
     decidedBy: 'user',
+    interactive: false,
     steps: steps ? found.steps.map((step) => ({ ...step, status: steps })) : found.steps,
   };
   pending = pending.filter((item) => item.planId !== found.planId);
@@ -172,7 +193,7 @@ export async function mockAgents(command: string, args?: Record<string, unknown>
       if (args?.hash !== found.hash) throw new Error('The plan changed since you saw it; open it again.');
       await wait(700);
       mockEmit(AGENTS_PLAN_DECIDED, { planId: found.planId, state: 'approved' });
-      if (found.actor.startsWith('mcp:')) {
+      if (found.interactive) {
         decide(found, 'done', 'done');
         mockEmit(AGENTS_PLAN_FINISHED, { planId: found.planId, state: 'done' });
         return { kind: 'handedToAgent', planId: found.planId } satisfies ApproveView;

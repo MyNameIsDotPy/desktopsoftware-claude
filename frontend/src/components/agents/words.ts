@@ -1,5 +1,5 @@
 // Plain words for what the agents engine reports: who asks, how risky a
-// step is and why, and which plans run commands.
+// step is and why. Whether a plan runs a command comes from the backend.
 
 import type { PlanState, PlanView, Risk, StepStatus, StepView } from '../../types/agents';
 
@@ -20,28 +20,23 @@ export function actorName(actor: string): string {
   return 'An agent';
 }
 
-/** Tools whose plans run a command (Command tier). */
-const COMMAND_TOOLS = new Set(['run_command', 'projects_run_check']);
-
-/** A step that runs a command: high risk without needing admin rights, never undoable. */
-export function isCommandStep(plan: Pick<PlanView, 'tool' | 'needsAdmin'>, step: StepView): boolean {
-  return COMMAND_TOOLS.has(plan.tool) || (!plan.needsAdmin && step.risk === 'high' && !step.undoable);
+/**
+ * Whether the plan needs the second, command confirmation. Decided by the
+ * backend only: the tool's tier (an unknown tool comes as 'command'). Never
+ * guessed from risk, undoability, tool names or the step text.
+ */
+export function isCommandPlan(plan: Pick<PlanView, 'tier'>): boolean {
+  return plan.tier === 'command';
 }
 
-/** Whether the plan runs a command, which needs a second confirmation. */
-export function isCommandPlan(plan: PlanView): boolean {
-  return plan.steps.some((step) => isCommandStep(plan, step));
-}
-
-/** The command text a step shows: what is between backticks, else the whole sentence. */
-export function commandText(step: StepView): string {
-  const quoted = [...step.describe.matchAll(/`([^`]+)`/g)].map((match) => match[1]);
-  return quoted.length > 0 ? quoted.join('\n') : step.describe;
+/** Whether a step runs a command: the backend gave its exact command text. */
+export function runsCommand(step: StepView): boolean {
+  return step.command !== null;
 }
 
 /** Why a step is risky, in words; null for an ordinary, undoable change. */
 export function riskReason(plan: PlanView, step: StepView): string | null {
-  if (isCommandStep(plan, step)) return 'Runs a command. It can’t be undone.';
+  if (runsCommand(step) || isCommandPlan(plan)) return 'Runs a command. It can’t be undone.';
   if (step.risk === 'high' && plan.needsAdmin) return step.undoable ? 'Needs administrator rights.' : 'Needs administrator rights and can’t be undone.';
   if (!step.undoable) return 'Can’t be undone.';
   return null;

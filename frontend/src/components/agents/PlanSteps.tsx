@@ -4,7 +4,7 @@ import type { PlanView, StepStatus, StepView } from '../../types/agents';
 import { Badge } from '../ui/Display';
 import { VirtualList } from '../ui/VirtualList';
 import type { Tone } from '../ui/tone';
-import { RISK_LABEL, STATUS_LABEL, isCommandStep, riskReason } from './words';
+import { RISK_LABEL, STATUS_LABEL, riskReason, runsCommand } from './words';
 
 /** Above this many steps the list is windowed. */
 const WINDOW_FROM = 40;
@@ -54,7 +54,7 @@ export function StatusBadge({ status }: { status: StepStatus }) {
 function StepRow({ plan, step, showStatus, action }: { plan: PlanView; step: StepView; showStatus: boolean; action?: ReactNode }) {
   const reason = riskReason(plan, step);
   const risky = reason !== null && (step.risk === 'high' || !step.undoable);
-  const command = isCommandStep(plan, step);
+  const command = runsCommand(step);
   return (
     <li
       className="flex items-start gap-3 rounded-[12px] px-3 py-2"
@@ -62,10 +62,13 @@ function StepRow({ plan, step, showStatus, action }: { plan: PlanView; step: Ste
     >
       <span className="tabular mt-0.5 w-5 shrink-0 text-right text-[11px] text-faint">{step.index + 1}</span>
       <div className="min-w-0 flex-1">
-        <p className={command ? 'break-words font-mono text-[12px] text-text' : 'break-words text-[13px] text-text'}>
+        <p className="break-words text-[13px] text-text">
           {command && <Terminal size={12} className="mr-1 inline align-[-1px]" aria-hidden />}
           {step.describe}
         </p>
+        {step.command && (
+          <code className="mt-1 block whitespace-pre-wrap break-all font-mono text-[12px] text-text">{step.command.text}</code>
+        )}
         <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
           <RiskBadge risk={step.risk} />
           {plan.needsAdmin && step.risk === 'high' && !command && (

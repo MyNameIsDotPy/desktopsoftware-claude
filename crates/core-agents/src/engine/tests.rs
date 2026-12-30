@@ -479,6 +479,12 @@ fn queue_mode_returns_at_once_and_approve_executes() {
     let record = h.queue("test_change", &[("write", "a.txt"), ("write", "b.txt")]);
     assert!(h.log().is_empty(), "nothing runs before approval");
     assert!(!h.path("a.txt").exists());
+    // Nobody waits for a queued plan.
+    assert!(!h.engine.queue().is_interactive(&record.plan.id));
+    assert!(h.events.events().contains(&EngineEvent::PlanSubmitted {
+        plan_id: record.plan.id.clone(),
+        interactive: false
+    }));
 
     let report = h.approve(&record);
     assert_eq!(report.state, PlanState::Done);
@@ -507,11 +513,15 @@ fn an_interactive_call_waits_runs_and_reports_events_and_audit_in_order() {
     let waiting = h.call_in_thread(&[("write", "a.txt")], Duration::from_secs(10), h.ctx());
     let pending = h.wait_for_pending(1);
     let id = pending[0].plan.id.clone();
+    // The call blocks on it.
+    assert!(h.engine.queue().is_interactive(&id));
     let outcome = h
         .engine
         .approve(&id, &pending[0].plan.hash, USER_ACTOR)
         .unwrap();
     assert!(matches!(outcome, ApproveOutcome::HandedToWaiter(_)));
+    // Decided: nobody waits for the user any more.
+    assert!(!h.engine.queue().is_interactive(&id));
     let plan = plan_outcome(waiting.join().unwrap());
     assert_eq!(plan.state, PlanState::Done);
     assert!(plan.summary.starts_with("Done"), "{}", plan.summary);
@@ -521,7 +531,8 @@ fn an_interactive_call_waits_runs_and_reports_events_and_audit_in_order() {
         h.events.events(),
         [
             EngineEvent::PlanSubmitted {
-                plan_id: id.clone()
+                plan_id: id.clone(),
+                interactive: true
             },
             EngineEvent::PlanDecided {
                 plan_id: id.clone(),

@@ -40,11 +40,23 @@ interface StepView {
   undoable: boolean;
   status: StepStatus;     // 'unsure': the app stopped mid-step, check by hand
   error: string | null;
+  command: CommandView | null; // set for steps that run a command
 }
+
+interface CommandView {   // from the step's handler (StepHandler::command_text)
+  text: string;           // the exact command line that runs; show verbatim
+  cwd: string;            // the folder it runs in
+}
+
+type Tier = 'read' | 'change' | 'command';
 
 interface PlanView {
   planId: string;
   tool: string;           // the tool that made it, e.g. 'files_move'
+  tier: Tier;             // from the tool's spec; a tool the app no longer
+                          // has comes as 'command' (fail safe)
+  interactive: boolean;   // an agent's call is blocked waiting for this
+                          // answer now; false for queued/background plans
   summary: string;        // e.g. 'Move 38 files from Downloads into 5 folders'
   source: Source;
   actor: string;          // 'mcp:<client>' or 'agent:<runner>:<runId>'
@@ -204,23 +216,26 @@ contents, arguments or tokens); fetch details with `agents_plan`.
 
 | Event | Payload | When |
 |---|---|---|
-| `agents://plan-submitted` | `{ planId, tool, summary, actor, stepCount, needsAdmin, risk, createdMs, expiresMs }` | A plan waits for the user (open the ApprovalDialog) |
+| `agents://plan-submitted` | `{ planId, tool, summary, actor, stepCount, needsAdmin, risk, createdMs, expiresMs, interactive }` | A plan waits for the user; open the ApprovalDialog when `interactive` and the window is focused |
 | `agents://plan-decided` | `{ planId, state }` (`approved`, `denied`, `expired`) | A pending plan was decided |
 | `agents://step` | `{ planId, index, phase: 'started' \| 'finished', error: string \| null }` | A step starts or ends |
 | `agents://plan-finished` | `{ planId, state }` (`done`, `failed`) | A plan finished executing |
 | `agents://undo-finished` | `{ planId, index, error: string \| null }` | One step's undo worked or was refused |
 | `agents://server` | `ServerStatus` | The MCP server started, stopped or failed |
 
+## The approval dialog decides from these fields only
+
+- **Command confirmation:** shown if and only if `tier === 'command'`. It
+  lists every step with `command.text` verbatim (monospaced) and its
+  `cwd`. A step of a command plan without `command` can't be confirmed, so
+  "Run it" stays disabled. Nothing is guessed from risk, undoability, tool
+  names or the `describe` text.
+- **Popping up:** the dialog opens for a submitted plan with
+  `interactive: true` while the window is focused, whoever the actor is;
+  other plans wait in Pending.
+
 ## Known gaps (found while building the frontend, T1.11)
 
-- `PlanView` has no tool tier and no command text. The frontend treats a
-  step as a command when the tool is `run_command` or `projects_run_check`,
-  or when the step is high risk, not undoable and the plan needs no admin;
-  it shows the text between backticks in `describe` as the command.
-  Proposed: `tier` on `PlanView` and `command: string | null` on `StepView`.
-- `agents://plan-submitted` does not say whether the agent waits for the
-  answer. The frontend opens the dialog only for `mcp:` actors; plans of
-  runs (`agent:`) wait in Pending. Proposed: `interactive: boolean`.
 - There is no folder picker command; folders are typed as paths and checked
   by `agents_roots_set`.
 

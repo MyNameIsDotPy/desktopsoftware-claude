@@ -63,7 +63,7 @@ pub use policy::{
     content_is_local,
 };
 pub use registry::{RegistryError, ToolRegistry};
-pub use step::{StepHandler, StepHandlers};
+pub use step::{CommandView, StepHandler, StepHandlers};
 pub use store::{AgentStore, StoreError};
 pub use tool::{Risk, RunnerKind, Source, Tier, Tool, ToolCtx, ToolOutcome, ToolResult, ToolSpec};
 pub use tools::default_registry;

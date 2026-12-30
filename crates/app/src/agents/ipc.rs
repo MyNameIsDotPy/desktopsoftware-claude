@@ -20,7 +20,9 @@ use core_agents::engine::ApproveOutcome;
 use core_agents::exec::{ExecutionReport, StepStatus};
 use core_agents::journal::{History, UndoReport};
 use core_agents::store::{PlanList, PlanRecord, PlanState};
-use core_agents::{PlanId, Risk, Root, SkippedRoot, Source, Undoable};
+use core_agents::{
+    CommandView, PlanId, Risk, Root, SkippedRoot, Source, Tier, ToolRegistry, Undoable,
+};
 use serde::Serialize;
 use tauri::State;
 
@@ -158,6 +160,9 @@ pub struct StepView {
     pub status: StepStatus,
     /// Why it failed.
     pub error: Option<String>,
+    /// For a step that runs a command: the exact text that runs and its
+    /// folder, from the step's handler (`StepHandler::command_text`).
+    pub command: Option<CommandView>,
 }
 
 /// A plan, for the UI.
@@ -167,6 +172,13 @@ pub struct PlanView {
     pub plan_id: PlanId,
     /// The tool that made it.
     pub tool: String,
+    /// The tool's tier, from its spec: `read`, `change` or `command`. A
+    /// tool the app no longer has counts as `command` (fail safe: the
+    /// dialog then asks for the command confirmation).
+    pub tier: Tier,
+    /// Whether an agent's call is blocked waiting for this answer right now
+    /// (false for queued and background plans).
+    pub interactive: bool,
     pub summary: String,
     /// Who asked for it.
     pub source: Source,
@@ -189,9 +201,19 @@ pub struct PlanView {
 }
 
 impl PlanView {
-    /// The view of `record`, with each step's status from the journal.
-    pub fn of(record: &PlanRecord, statuses: &[core_agents::exec::StepReport]) -> Self {
+    /// The view of `record`, with each step's status from the journal, the
+    /// tier and command texts from `registry`, and `interactive` from the
+    /// approval queue.
+    pub fn of(
+        record: &PlanRecord,
+        statuses: &[core_agents::exec::StepReport],
+        registry: &ToolRegistry,
+        interactive: bool,
+    ) -> Self {
         let plan = &record.plan;
+        let tier = registry
+            .find(&plan.tool)
+            .map_or(Tier::Command, |tool| tool.spec().tier);
         let steps = plan
             .steps
             .iter()
@@ -205,12 +227,17 @@ impl PlanView {
                     undoable: step.undoable,
                     status: report.map_or(StepStatus::NotRun, |r| r.status),
                     error: report.and_then(|r| r.error.clone()),
+                    command: registry
+                        .step_handler(&step.kind)
+                        .and_then(|handler| handler.command_text(step)),
                 }
             })
             .collect();
         Self {
             plan_id: plan.id.clone(),
             tool: plan.tool.clone(),
+            tier,
+            interactive,
             summary: plan.summary.clone(),
             source: plan.source.clone(),
             actor: plan.source.actor(),
@@ -327,7 +354,7 @@ fn plan_views(agents: &Agents, records: &[PlanRecord]) -> Result<Vec<PlanView>, 
                 .executor()
                 .step_reports(record)
                 .map_err(|e| e.to_string())?;
-            Ok(PlanView::of(record, &statuses))
+            Ok(view_of(agents, record, &statuses))
         })
         .collect()
 }
@@ -340,12 +367,27 @@ fn pending_view(agents: &Agents, list: PlanList) -> Result<PendingView, String> 
     })
 }
 
-fn history_view(history: History) -> HistoryView {
+/// [`PlanView::of`] with the engine's registry and approval queue.
+pub(crate) fn view_of(
+    agents: &Agents,
+    record: &PlanRecord,
+    statuses: &[core_agents::exec::StepReport],
+) -> PlanView {
+    let engine = agents.engine();
+    PlanView::of(
+        record,
+        statuses,
+        engine.registry(),
+        engine.queue().is_interactive(&record.plan.id),
+    )
+}
+
+fn history_view(agents: &Agents, history: History) -> HistoryView {
     HistoryView {
         plans: history
             .entries
             .iter()
-            .map(|entry| PlanView::of(&entry.record, &entry.steps))
+            .map(|entry| view_of(agents, &entry.record, &entry.steps))
             .collect(),
         tampered: history.tampered.len(),
         unreadable: history.unreadable,
@@ -477,7 +519,7 @@ pub async fn agents_history(
     with_agents(state, move |agents| {
         agents
             .history(limit)
-            .map(history_view)
+            .map(|history| history_view(&agents, history))
             .map_err(|e| e.to_string())
     })
     .await
