@@ -294,14 +294,15 @@ fn plans_round_trip_and_list_by_state() {
         .unwrap();
     let pending = store.list_plans(&[PlanState::Pending]).unwrap();
     assert_eq!(
-        pending.iter().map(|p| &p.plan.id).collect::<Vec<_>>(),
+        pending.plans.iter().map(|p| &p.plan.id).collect::<Vec<_>>(),
         vec![&first.id]
     );
+    assert!(pending.tampered.is_empty());
     let both = store
         .list_plans(&[PlanState::Pending, PlanState::Approved])
         .unwrap();
-    assert_eq!(both.len(), 2);
-    assert!(store.list_plans(&[]).unwrap().is_empty());
+    assert_eq!(both.plans.len(), 2);
+    assert_eq!(store.list_plans(&[]).unwrap(), PlanList::default());
 
     // A plan that does not match its hash is never stored.
     let mut forged = plan(1_000);
@@ -414,10 +415,6 @@ fn a_plan_changed_outside_the_app_is_refused() {
         err.to_string(),
         "The stored plan was changed outside the app."
     );
-    assert!(matches!(
-        store.list_plans(&[PlanState::Pending]),
-        Err(StoreError::Tampered(_))
-    ));
     // Nor can it be approved.
     assert!(matches!(
         store.transition_plan(
@@ -451,6 +448,62 @@ fn a_plan_changed_outside_the_app_is_refused() {
         store.get_plan(&q.id),
         Err(StoreError::Tampered(_))
     ));
+}
+
+#[test]
+fn a_tampered_plan_never_hides_the_other_pending_plans() {
+    let store = store();
+    let good_before = plan(1_000);
+    let bad = plan(2_000);
+    let good_after = plan(3_000);
+    let unreadable = plan(4_000);
+    for p in [&good_before, &bad, &good_after, &unreadable] {
+        store.insert_plan(p).unwrap();
+    }
+    let mut changed = bad.clone();
+    changed.summary = "Delete everything".into();
+    store
+        .conn()
+        .execute(
+            "UPDATE plans SET plan = ?2 WHERE id = ?1",
+            rusqlite::params![bad.id.as_str(), serde_json::to_string(&changed).unwrap()],
+        )
+        .unwrap();
+    // A row whose own id is not an id at all.
+    store
+        .conn()
+        .execute(
+            "UPDATE plans SET id = 'not-an-id' WHERE id = ?1",
+            [unreadable.id.as_str()],
+        )
+        .unwrap();
+
+    let list = store.list_plans(&[PlanState::Pending]).unwrap();
+    assert_eq!(
+        list.plans.iter().map(|p| &p.plan.id).collect::<Vec<_>>(),
+        vec![&good_before.id, &good_after.id]
+    );
+    assert_eq!(list.tampered, vec![bad.id.clone()]);
+    assert_eq!(list.unreadable, 1);
+
+    // The tampered plan itself is still refused everywhere else.
+    assert!(matches!(
+        store.get_plan(&bad.id),
+        Err(StoreError::Tampered(_))
+    ));
+    assert!(matches!(
+        store.transition_plan(
+            &bad.id,
+            &[PlanState::Pending],
+            PlanState::Approved,
+            &at(5_000)
+        ),
+        Err(StoreError::Tampered(_))
+    ));
+    assert_eq!(
+        store.get_plan(&good_after.id).unwrap().unwrap().state,
+        PlanState::Pending
+    );
 }
 
 #[test]

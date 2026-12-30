@@ -16,7 +16,8 @@
 //! - Schema versions through `PRAGMA user_version` ([`migrate`]); a database
 //!   from a newer app is refused, never guessed at.
 //! - A stored plan is checked against its hash whenever it is loaded; a
-//!   mismatch is an error, never a plan that runs.
+//!   mismatch is an error, never a plan that runs. Lists leave such a plan
+//!   out and name it, so it cannot hide the others.
 //! - [`AgentStore::purge`] removes data older than 30 days, but never plans
 //!   that wait for or are in execution, and never saved tasks.
 
@@ -35,7 +36,7 @@ use crate::error::ToolError;
 use crate::ids::PlanId;
 
 pub use migrate::SCHEMA_VERSION;
-pub use plans::{JournalEntry, JournalState, PlanRecord, PlanState, PlanUpdate};
+pub use plans::{JournalEntry, JournalState, PlanList, PlanRecord, PlanState, PlanUpdate};
 pub use runs::{
     MessageRecord, MessageRole, NewRun, NewToolCall, RunRecord, RunState, ToolCallRecord,
 };

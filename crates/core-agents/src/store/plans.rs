@@ -85,6 +85,19 @@ pub struct PlanRecord {
     pub error: Option<String>,
 }
 
+/// What [`AgentStore::list_plans`] found.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanList {
+    /// The plans that passed their hash check, oldest first.
+    pub plans: Vec<PlanRecord>,
+    /// Plans left out because they were changed outside the app (or their
+    /// stored values cannot be read). They can never be approved or run.
+    pub tampered: Vec<PlanId>,
+    /// Rows left out whose id itself is not valid.
+    pub unreadable: usize,
+}
+
 /// What a transition records besides the new state. `None` fields keep
 /// their stored value.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -243,11 +256,15 @@ impl AgentStore {
         raw.map(plan_from_raw).transpose()
     }
 
-    /// The plans in any of `states`, oldest first. One plan changed outside
-    /// the app makes the whole list an error.
-    pub fn list_plans(&self, states: &[PlanState]) -> Result<Vec<PlanRecord>, StoreError> {
+    /// The plans in any of `states`, oldest first. A plan that cannot be
+    /// trusted (changed outside the app, or unreadable) is left out and
+    /// reported in [`PlanList::tampered`] or [`PlanList::unreadable`], so one
+    /// bad row never hides the others; [`AgentStore::get_plan`] and
+    /// [`AgentStore::transition_plan`] still refuse it.
+    pub fn list_plans(&self, states: &[PlanState]) -> Result<PlanList, StoreError> {
+        let mut list = PlanList::default();
         if states.is_empty() {
-            return Ok(Vec::new());
+            return Ok(list);
         }
         let conn = self.conn();
         let mut stmt = conn.prepare(&format!(
@@ -258,7 +275,22 @@ impl AgentStore {
         let raws = stmt
             .query_map(rusqlite::params_from_iter(words), raw_plan)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        raws.into_iter().map(plan_from_raw).collect()
+        for raw in raws {
+            let id = PlanId::parse(&raw.0);
+            match (plan_from_raw(raw), id) {
+                (Ok(record), _) => list.plans.push(record),
+                (Err(_), Ok(id)) => {
+                    // The id only: the plan's content is not to be trusted.
+                    tracing::warn!(plan = %id, "a stored plan failed its integrity check and was left out");
+                    list.tampered.push(id);
+                }
+                (Err(_), Err(_)) => {
+                    tracing::warn!("a stored plan with an invalid id was left out");
+                    list.unreadable += 1;
+                }
+            }
+        }
+        Ok(list)
     }
 
     /// Moves plan `id` to `to`, but only while it is in one of `from`
