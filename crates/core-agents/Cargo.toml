@@ -22,6 +22,8 @@ sha2 = "0.11"
 thiserror.workspace = true
 # Random plan and run ids (v4). Already in the dependency tree through Tauri.
 uuid = { version = "1", features = ["v4"] }
+# Content hashes for files_duplicates; the version core-files uses.
+blake3 = "1"
 
 [target.'cfg(windows)'.dependencies]
 # Known Folder paths, long/short names, attributes and final paths for the
@@ -31,5 +33,6 @@ windows = { version = "0.62", features = [
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
+    "Win32_System_Time",
     "Win32_UI_Shell",
 ] }

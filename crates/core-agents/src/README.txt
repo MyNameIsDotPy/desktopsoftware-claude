@@ -13,5 +13,6 @@ parallel without editing a shared enum:
   step.rs         StepHandler trait and the StepHandlers registry by kind
   registry.rs     ToolRegistry: tools and step handlers, checked calls
   policy/         PathPolicy: roots, always-denied list, path checks
-  store/          AgentStore: SQLite runs, messages, tool calls, plans,
+  tools/          the tools agents call (files/ so far, see tools/README.txt)
+  store/         AgentStore: SQLite runs, messages, tool calls, plans,
                   journal and saved tasks (see store/README.txt)

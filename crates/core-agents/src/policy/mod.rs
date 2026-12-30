@@ -45,7 +45,9 @@ use serde::{Deserialize, Serialize};
 
 pub use denied::DeniedList;
 use denied::Use;
-use win::{Attributes, System};
+#[cfg(test)]
+pub(crate) use win::{ATTR_DIRECTORY, ATTR_RECALL_ON_DATA_ACCESS, ATTR_REPARSE_POINT, FileInfo};
+pub(crate) use win::{Attributes, System};
 
 /// What agents may do inside a root.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -397,7 +399,7 @@ pub fn content_is_local(path: &Path) -> Result<bool, PolicyError> {
     content_is_local_with(path, &System)
 }
 
-fn content_is_local_with(path: &Path, fs: &dyn Attributes) -> Result<bool, PolicyError> {
+pub(crate) fn content_is_local_with(path: &Path, fs: &dyn Attributes) -> Result<bool, PolicyError> {
     match fs.info(path) {
         Ok(Some(info)) => Ok(info.content_is_local()),
         Ok(None) => Err(invalid(path, "it does not exist")),
