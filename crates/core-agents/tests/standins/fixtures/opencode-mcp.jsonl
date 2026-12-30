@@ -1,0 +1,5 @@
+{"type":"step_start","timestamp":1,"sessionID":"ses_standin","part":{"type":"step-start"}}
+#!mcp-call roots_list opencode
+{"type":"step_finish","timestamp":2,"sessionID":"ses_standin","part":{"type":"step-finish","reason":"tool-calls"}}
+{"type":"text","timestamp":3,"sessionID":"ses_standin","part":{"type":"text","text":"Listed the roots."}}
+{"type":"step_finish","timestamp":4,"sessionID":"ses_standin","part":{"type":"step-finish","reason":"stop"}}

@@ -74,6 +74,11 @@ pub struct Timeouts {
     pub overall: Duration,
     /// The longest it may print nothing (stdout or stderr).
     pub idle: Duration,
+    /// How long the program may keep running after its parser reported
+    /// [`RunEvent::Finished`]; then its tree is ended and the run still
+    /// counts as completed. `None`: no limit (OpenCode sometimes doesn't
+    /// exit after its last step, ADR-006).
+    pub after_finish: Option<Duration>,
 }
 
 impl Default for Timeouts {
@@ -81,6 +86,7 @@ impl Default for Timeouts {
         Self {
             overall: Duration::from_secs(30 * 60),
             idle: Duration::from_secs(10 * 60),
+            after_finish: None,
         }
     }
 }
@@ -296,6 +302,8 @@ enum Stop {
     Overall,
     Idle,
     WaitTimeout,
+    /// Still running [`Timeouts::after_finish`] after it finished.
+    StalledAfterFinish,
 }
 
 /// The shared end result, filled once by the supervisor.
@@ -442,6 +450,7 @@ fn outcome(stop: Stop, finished: bool, stderr_tail: &str) -> ExitOutcome {
         Stop::Overall | Stop::WaitTimeout => ExitOutcome::TimedOut { idle: false },
         Stop::Idle => ExitOutcome::TimedOut { idle: true },
         Stop::Exited(0) if finished => ExitOutcome::Completed,
+        Stop::StalledAfterFinish => ExitOutcome::Completed,
         Stop::Exited(0) => ExitOutcome::Failed {
             message: "The runner ended without finishing its answer.".to_owned(),
         },
@@ -565,11 +574,11 @@ struct SupervisorState {
 
 impl SupervisorState {
     /// Forwards one reader message; `true` when stdout closed.
-    fn forward(&self, msg: Msg, finished: &mut bool) -> bool {
+    fn forward(&self, msg: Msg, finished: &mut Option<Instant>) -> bool {
         match msg {
             Msg::Event(event) => {
-                if matches!(event, RunEvent::Finished { .. }) {
-                    *finished = true;
+                if matches!(event, RunEvent::Finished { .. }) && finished.is_none() {
+                    *finished = Some(Instant::now());
                 }
                 let event = match event {
                     RunEvent::Error { message } => RunEvent::Error {
@@ -585,7 +594,7 @@ impl SupervisorState {
     }
 
     fn run(self, child: &PipedChild, cancel: &Canceller, wait_timeout: &Canceller, done: &Done) {
-        let mut finished = false;
+        let mut finished: Option<Instant> = None;
         let mut stdout_closed = false;
         let stop = loop {
             if !stdout_closed {
@@ -615,6 +624,11 @@ impl SupervisorState {
             ));
             if quiet >= self.timeouts.idle {
                 break Stop::Idle;
+            }
+            if let (Some(at), Some(grace)) = (finished, self.timeouts.after_finish)
+                && at.elapsed() >= grace
+            {
+                break Stop::StalledAfterFinish;
             }
         };
         // The whole tree on a stop; whatever the runner left behind
@@ -647,7 +661,7 @@ impl SupervisorState {
             .map(|tail| redact(&tail.text(), &self.secrets))
             .unwrap_or_default();
 
-        let outcome = outcome(stop, finished, &stderr_tail);
+        let outcome = outcome(stop, finished.is_some(), &stderr_tail);
         if let Some(event) = closing_error(&outcome, self.timeouts) {
             let _ = self.public_tx.send(event);
         }
@@ -856,7 +870,12 @@ mod tests {
         let t = Timeouts {
             overall: Duration::from_secs(1800),
             idle: Duration::from_secs(720),
+            after_finish: None,
         };
+        assert_eq!(
+            outcome(Stop::StalledAfterFinish, true, ""),
+            ExitOutcome::Completed
+        );
         assert_eq!(outcome(Stop::Exited(0), true, ""), ExitOutcome::Completed);
         assert_eq!(closing_error(&ExitOutcome::Completed, t), None);
         assert_eq!(

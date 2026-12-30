@@ -14,4 +14,12 @@ by the fixture parser in src/runner/standin_tests.rs. Lines starting with
   ticking.jsonl      a line every 50 ms forever (overall timeout)
   stderr-fail.jsonl  40 KB of stderr, a last error line, exit code 3
 
-Recorded streams of the real CLIs (T2.4, T2.5) can be added here too.
+OpenCode (`--format json`, read by the real OpenCodeParser):
+
+  opencode-sample.jsonl  recorded from OpenCode 2.4.2 in spike T2.1: a call
+                         of utility_echo and the answer, then the forced
+                         built-in calls (shell, read) that OpenCode refused
+  opencode-stall.jsonl   the first run of the sample, then the process hangs
+                         after its last step (seen in the spike)
+  opencode-error.jsonl   an error event (free-model limit), exit code 1
+  opencode-mcp.jsonl     calls roots_list on the real MCP server (#!mcp-call)
