@@ -14,6 +14,8 @@
 //!   arguments, environment, stdin, a line parser): pipes, no console
 //!   window, the process tree in a Job Object, de-elevated when the app is
 //!   elevated (ADR-012), overall and idle timeouts, the stderr tail.
+//! - [`ollama`]: the app's own tool loop against a local Ollama server
+//!   (ADR-015): the HTTP client and [`OllamaRunner`](ollama::OllamaRunner).
 //! - [`guard`]: [`RunGuard`], the run's MCP token, issued on start and
 //!   revoked on drop.
 //! - [`record`]: [`RunRecorder`] and [`drain_into_store`], which write a
@@ -22,6 +24,12 @@
 //! Everything here is synchronous: the app calls it from a blocking thread.
 
 pub mod guard;
+pub mod launch;
+pub mod ollama;
+pub mod opencode;
+#[cfg(test)]
+mod opencode_tests;
+pub mod probe;
 pub mod process;
 pub mod record;
 #[cfg(test)]
@@ -39,6 +47,9 @@ use crate::policy::PathPolicy;
 use crate::tool::RunnerKind;
 
 pub use guard::RunGuard;
+pub use launch::Launch;
+pub use opencode::OpenCodeRunner;
+pub use probe::ProbeRunner;
 pub use process::{LineParser, ProcessHandle, ProcessRunner, ProcessSpec, Timeouts};
 pub use record::{RunRecorder, drain_into_store};
 

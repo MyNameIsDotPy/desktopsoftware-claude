@@ -184,17 +184,21 @@ impl ChatRequest {
 pub struct ChatLimits {
     /// The whole request, from sending to the last chunk.
     pub overall: Duration,
-    /// Longest wait for the next bytes (including the first, which comes
-    /// only after Ollama has loaded the model).
+    /// Longest wait for the first bytes, which come only after Ollama has
+    /// loaded the model (a cold 27B model took about 70 s; larger ones take
+    /// longer).
+    pub first_chunk: Duration,
+    /// Longest wait for the next bytes after the first.
     pub idle: Duration,
 }
 
 impl Default for ChatLimits {
-    /// 15 minutes overall; 2 minutes idle, enough for Ollama to load a
-    /// large model from disk before the first token.
+    /// 15 minutes overall; 5 minutes for the first chunk (ADR-015a), then
+    /// 2 minutes idle.
     fn default() -> Self {
         Self {
             overall: Duration::from_secs(15 * 60),
+            first_chunk: Duration::from_secs(300),
             idle: Duration::from_secs(120),
         }
     }
@@ -332,19 +336,21 @@ pub(crate) fn parse_line(line: &[u8]) -> Result<Vec<ChatChunk>, OllamaError> {
 /// Why a guarded wait ended early.
 pub(crate) enum Stop {
     Cancelled,
-    Idle,
+    /// No bytes for this long.
+    Idle(Duration),
     Overall,
 }
 
-/// Runs `fut` until it finishes, the cancel flag is set, `idle_until` or
-/// `overall_until` passes.
+/// Runs `fut` until it finishes, the cancel flag is set, `idle` passes
+/// (from now) or `overall_until` passes.
 pub(crate) async fn guarded<F: Future>(
     fut: F,
     cancel: &AtomicBool,
-    idle_until: Instant,
+    idle: Duration,
     overall_until: Instant,
 ) -> Result<F::Output, Stop> {
-    let idle = tokio::time::sleep_until(idle_until.into());
+    let idle_limit = idle;
+    let idle = tokio::time::sleep_until((Instant::now() + idle).into());
     let overall = tokio::time::sleep_until(overall_until.into());
     tokio::pin!(fut, idle, overall);
     let mut tick = tokio::time::interval(CANCEL_POLL);
@@ -355,7 +361,7 @@ pub(crate) async fn guarded<F: Future>(
         tokio::select! {
             out = &mut fut => return Ok(out),
             _ = &mut overall => return Err(Stop::Overall),
-            _ = &mut idle => return Err(Stop::Idle),
+            _ = &mut idle => return Err(Stop::Idle(idle_limit)),
             _ = tick.tick() => {}
         }
     }
@@ -365,7 +371,7 @@ impl Stop {
     pub(crate) fn into_error(self, limits: &ChatLimits) -> OllamaError {
         match self {
             Self::Cancelled => OllamaError::Cancelled,
-            Self::Idle => OllamaError::Idle(limits.idle),
+            Self::Idle(waited) => OllamaError::Idle(waited),
             Self::Overall => OllamaError::Timeout(limits.overall),
         }
     }
@@ -387,6 +393,7 @@ pub struct ChatStream {
     pub(crate) buf: Vec<u8>,
     pub(crate) pending: VecDeque<ChatChunk>,
     pub(crate) eof: bool,
+    pub(crate) got_data: bool,
     pub(crate) done: bool,
     pub(crate) finished: bool,
 }
@@ -459,19 +466,21 @@ impl Iterator for ChatStream {
             let Some(response) = self.response.as_mut() else {
                 return self.fail(OllamaError::BadResponse("the reply has no body.".into()));
             };
-            let idle_until = Instant::now() + self.limits.idle;
-            let read = guarded(
-                response.chunk(),
-                &self.cancel,
-                idle_until,
-                self.overall_until,
-            );
+            let idle = if self.got_data {
+                self.limits.idle
+            } else {
+                self.limits.first_chunk
+            };
+            let read = guarded(response.chunk(), &self.cancel, idle, self.overall_until);
             let outcome = match self.rt.block_on(read) {
                 Ok(outcome) => outcome,
                 Err(error) => return self.fail(error),
             };
             match outcome {
-                Ok(Ok(Some(bytes))) => self.buf.extend_from_slice(&bytes),
+                Ok(Ok(Some(bytes))) => {
+                    self.got_data |= !bytes.is_empty();
+                    self.buf.extend_from_slice(&bytes);
+                }
                 Ok(Ok(None)) => self.eof = true,
                 Ok(Err(error)) => {
                     let error = super::client::map_reqwest(&error, &self.address);

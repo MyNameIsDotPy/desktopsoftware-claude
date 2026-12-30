@@ -122,7 +122,7 @@ fn as_object(value: Value) -> Value {
 }
 
 /// The MCP result of a finished call.
-fn call_result(outcome: Result<CallOutcome, ToolError>) -> CallToolResult {
+pub(crate) fn call_result(outcome: Result<CallOutcome, ToolError>) -> CallToolResult {
     match outcome {
         Ok(CallOutcome::Done(done)) => {
             let mut result = CallToolResult::success(vec![ContentBlock::text(done.summary)]);

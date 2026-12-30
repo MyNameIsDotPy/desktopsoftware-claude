@@ -1,0 +1,3 @@
+{"type":"step_start","timestamp":1798638605486,"sessionID":"ses_err","part":{"type":"step-start"}}
+{"type":"error","timestamp":1798638605500,"sessionID":"ses_err","error":{"type":"provider.free-limit","message":"Free usage limit reached","status":429,"retryAfterMs":4133000}}
+#!exit 1

@@ -571,6 +571,7 @@ fn idle_timeout_stops_a_silent_stream() {
     });
     let limits = ChatLimits {
         overall: Duration::from_secs(60),
+        first_chunk: Duration::from_secs(10),
         idle: Duration::from_millis(300),
     };
     let items = collect(
@@ -594,13 +595,14 @@ fn idle_timeout_before_the_first_byte() {
     });
     let limits = ChatLimits {
         overall: Duration::from_secs(60),
-        idle: Duration::from_millis(300),
+        first_chunk: Duration::from_millis(300),
+        idle: Duration::from_secs(10),
     };
     let error = client(&server)
         .chat(&simple_request(), no_cancel(), limits)
         .err()
         .unwrap();
-    assert_eq!(error, OllamaError::Idle(limits.idle));
+    assert_eq!(error, OllamaError::Idle(limits.first_chunk));
 }
 
 #[test]
@@ -616,6 +618,7 @@ fn overall_timeout_stops_a_slow_stream() {
     });
     let limits = ChatLimits {
         overall: Duration::from_millis(500),
+        first_chunk: Duration::from_secs(10),
         idle: Duration::from_secs(10),
     };
     let items = collect(
@@ -683,7 +686,7 @@ fn every_registry_tool_converts_unchanged() {
 
 // ---------- live ----------
 
-/// Against the local Ollama: `cargo test -p core-agents ollama::tests::live
+/// Against the local Ollama: `cargo test -p core-agents runner::ollama::tests::live
 /// -- --ignored --nocapture`. Model: `OLLAMA_LIVE_MODEL` or the 27B Qwen.
 #[test]
 #[ignore = "needs a running local Ollama with a tools model"]
