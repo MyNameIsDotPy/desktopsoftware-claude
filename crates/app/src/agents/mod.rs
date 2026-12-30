@@ -30,6 +30,7 @@
 
 pub mod acl;
 pub mod audit;
+pub mod connect;
 pub mod elevated;
 pub mod events;
 pub mod ipc;
@@ -109,6 +110,8 @@ pub struct Agents {
     emit: Arc<dyn Emit>,
     clock: Clock,
     upkeep: Mutex<Option<Upkeep>>,
+    /// Claude Code and OpenCode connections (T1.12).
+    connections: Arc<connect::Connections>,
 }
 
 impl std::fmt::Debug for Agents {
@@ -235,10 +238,16 @@ impl Agents {
         if failed > 0 {
             tracing::warn!(count = failed, "agent runs left running marked failed");
         }
+        // Client tokens live next to the external token.
+        let connections = Arc::new(connect::Connections::live(
+            parts.token_path.with_file_name(tokens::CLIENTS_FILE),
+        ));
+        connections.load_tokens(&parts.tokens);
         let agents = Self {
             store: parts.store,
             engine,
             policy,
+            connections,
             tokens: Arc::new(parts.tokens),
             token_path: parts.token_path,
             token_error: parts.token_error,
@@ -353,6 +362,11 @@ impl Agents {
     /// The policy in force.
     pub fn policy(&self) -> &Arc<AppPolicy> {
         &self.policy
+    }
+
+    /// The Claude Code and OpenCode connections.
+    pub fn connections(&self) -> &Arc<connect::Connections> {
+        &self.connections
     }
 
     /// The tokens.
@@ -478,9 +492,21 @@ impl Agents {
         } else {
             let auth: Arc<dyn TokenAuth> = self.tokens.clone();
             let policy: Arc<dyn PolicySource> = self.policy.clone();
-            self.server
+            let status = self
+                .server
                 .start(settings.mcp_port, self.engine.clone(), auth, policy)
-                .await
+                .await;
+            // The port may differ from the one clients were connected to
+            // (it was taken): move them to the server's address.
+            if let Some(url) = status.url.clone() {
+                let connections = self.connections.clone();
+                let tokens = self.tokens.clone();
+                let _ = tauri::async_runtime::spawn_blocking(move || {
+                    connections.rewrite_urls(&url, &tokens)
+                })
+                .await;
+            }
+            status
         };
         events::send(self.emit.as_ref(), events::SERVER, &status);
         status

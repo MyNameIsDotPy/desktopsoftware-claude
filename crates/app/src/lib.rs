@@ -459,6 +459,9 @@ pub fn run() {
             agents::ipc::agents_token_rotate,
             agents::ipc::agents_connection_info,
             agents::ipc::agents_server_restart,
+            agents::connect::agents_clients,
+            agents::connect::agents_connect,
+            agents::connect::agents_disconnect,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build the Tauri application")

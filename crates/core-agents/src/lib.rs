@@ -38,6 +38,7 @@
 //! shared has to be edited. See `docs/agents/architecture.md`.
 
 pub mod approval;
+pub mod connect;
 pub mod elevated;
 pub mod engine;
 pub mod error;

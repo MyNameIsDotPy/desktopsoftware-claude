@@ -30,6 +30,9 @@ serde_json.workspace = true
 # Reading Cargo.toml / pyproject.toml for the project tools; the version
 # core-widgets uses.
 toml_edit = "0.25"
+# Format-preserving edits of OpenCode's JSONC config (T1.12): only our entry
+# changes, comments, order and formatting stay (MIT, dprint).
+jsonc-parser = { version = "0.35", features = ["cst", "serde_json"] }
 tracing.workspace = true
 # The agents database (ADR-010); same version and features as core-storage.
 rusqlite = { version = "0.44", features = ["bundled"] }
