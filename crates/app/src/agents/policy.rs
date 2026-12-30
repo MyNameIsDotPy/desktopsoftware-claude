@@ -15,7 +15,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 
-use core_agents::mcp::PolicySource;
+use core_agents::PolicySource;
 use core_agents::{PathPolicy, PolicySettings, Root, SkippedRoot, Source};
 
 use crate::settings::AgentRoot;

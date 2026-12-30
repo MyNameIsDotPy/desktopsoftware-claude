@@ -47,13 +47,13 @@ use core_agents::approval::WaitMode;
 use core_agents::engine::{
     ApproveOutcome, AuditSink, Clock, Engine, EngineEvents, EngineParts, USER_ACTOR, system_clock,
 };
-use core_agents::exec::{ElevatedRunner, ExecutionReport};
+use core_agents::exec::ElevatedRunner;
 use core_agents::journal::{History, UndoReport};
-use core_agents::mcp::{PolicySource, TokenAuth};
+use core_agents::mcp::TokenAuth;
 use core_agents::store::{PlanList, PlanRecord, RunState};
 use core_agents::{
-    AgentStore, PathPolicy, PlanId, Root, RunId, RunnerKind, SkippedRoot, Source, ToolCtx,
-    ToolError, ToolRegistry,
+    AgentStore, PathPolicy, PlanId, PolicySource, Root, RunId, RunnerKind, SkippedRoot, ToolError,
+    ToolRegistry,
 };
 use tauri::{AppHandle, Manager};
 
@@ -219,6 +219,9 @@ impl Agents {
             parts.store.clone(),
             policy.current(),
         );
+        // Approvals, executions and undos use the policy in force at that
+        // moment, not this first one.
+        engine_parts.policy = policy.clone();
         engine_parts.events = parts.events;
         engine_parts.audit = parts.audit;
         engine_parts.elevated = parts.elevated;
@@ -379,12 +382,6 @@ impl Agents {
         self.server.status()
     }
 
-    /// A context for the user's own decision about a plan by `source`,
-    /// with the policy in force now.
-    fn user_ctx(&self, source: Source) -> ToolCtx {
-        ToolCtx::new(source, self.policy.current(), (self.clock)())
-    }
-
     fn record(&self, plan_id: &PlanId) -> Result<PlanRecord, ToolError> {
         self.store
             .get_plan(plan_id)?
@@ -407,16 +404,10 @@ impl Agents {
     }
 
     /// The user allows `plan_id`, shown with `hash`. A waiting tool call
-    /// runs it; otherwise it runs here, with the policy in force now. Call
-    /// from a blocking thread.
+    /// runs it; otherwise it runs here, with the policy in force now (the
+    /// engine asks [`AppPolicy`]). Call from a blocking thread.
     pub fn approve(&self, plan_id: &PlanId, hash: &str) -> Result<ApproveOutcome, ToolError> {
-        let approval = self.engine.queue().approve(plan_id, hash, USER_ACTOR)?;
-        if approval.claimed_by_waiter {
-            return Ok(ApproveOutcome::HandedToWaiter(Box::new(approval.record)));
-        }
-        let ctx = self.user_ctx(approval.record.plan.source.clone());
-        let report: ExecutionReport = self.engine.executor().execute(&ctx, plan_id)?;
-        Ok(ApproveOutcome::Executed(report))
+        self.engine.approve(plan_id, hash, USER_ACTOR)
     }
 
     /// The user refuses `plan_id`.
@@ -426,18 +417,12 @@ impl Agents {
 
     /// The user undoes every undoable step of `plan_id`.
     pub fn undo_plan(&self, plan_id: &PlanId) -> Result<UndoReport, ToolError> {
-        let record = self.record(plan_id)?;
-        let ctx = self.user_ctx(record.plan.source);
-        self.engine.executor().undo_plan(&ctx, plan_id, USER_ACTOR)
+        self.engine.undo_plan(plan_id, USER_ACTOR)
     }
 
     /// The user undoes step `index` of `plan_id`.
     pub fn undo_step(&self, plan_id: &PlanId, index: u32) -> Result<UndoReport, ToolError> {
-        let record = self.record(plan_id)?;
-        let ctx = self.user_ctx(record.plan.source);
-        self.engine
-            .executor()
-            .undo_step(&ctx, plan_id, index, USER_ACTOR)
+        self.engine.undo_step(plan_id, index, USER_ACTOR)
     }
 
     /// Checks `roots` through a new policy, stores the ones it accepts

@@ -44,7 +44,7 @@ use crate::exec::{ElevatedRunner, ExecutionReport, Executor, NoElevation, StepRe
 use crate::ids::{PlanId, RunId};
 use crate::journal::{History, UndoReport};
 use crate::plan::Plan;
-use crate::policy::PathPolicy;
+use crate::policy::{FixedPolicy, PathPolicy, PolicySource};
 use crate::registry::ToolRegistry;
 use crate::store::{AgentStore, NewToolCall, PlanList, PlanRecord, PlanState};
 use crate::tool::{Risk, Source, ToolCtx, ToolOutcome, ToolResult};
@@ -59,9 +59,10 @@ pub struct EngineParts {
     pub registry: Arc<ToolRegistry>,
     /// The agents database.
     pub store: Arc<AgentStore>,
-    /// The policy used for work the app starts itself (an approval nobody
-    /// waits for, an undo).
-    pub policy: Arc<PathPolicy>,
+    /// Where the policy comes from for work the app starts itself (an
+    /// approval nobody waits for, an execution, an undo). Asked at that
+    /// moment, so a change of the agents' folders applies at once.
+    pub policy: Arc<dyn PolicySource>,
     /// Where events go.
     pub events: Arc<dyn EngineEvents>,
     /// Where audit records go.
@@ -75,7 +76,9 @@ pub struct EngineParts {
 }
 
 impl EngineParts {
-    /// Parts with no events, no audit, no elevation and the real clock.
+    /// Parts with a fixed `policy`, no events, no audit, no elevation and
+    /// the real clock. Set [`EngineParts::policy`] to a [`PolicySource`]
+    /// whose policy can change.
     pub fn new(
         registry: Arc<ToolRegistry>,
         store: Arc<AgentStore>,
@@ -84,7 +87,7 @@ impl EngineParts {
         Self {
             registry,
             store,
-            policy,
+            policy: Arc::new(FixedPolicy(policy)),
             events: Arc::new(NoEvents),
             audit: Arc::new(NoAudit),
             elevated: Arc::new(NoElevation),
@@ -134,7 +137,7 @@ pub enum ApproveOutcome {
 pub struct Engine {
     registry: Arc<ToolRegistry>,
     store: Arc<AgentStore>,
-    policy: Arc<PathPolicy>,
+    policy: Arc<dyn PolicySource>,
     audit: Arc<dyn AuditSink>,
     clock: Clock,
     queue: ApprovalQueue,
@@ -193,9 +196,11 @@ impl Engine {
         &self.registry
     }
 
-    /// A context for work the app starts itself on behalf of `source`.
+    /// A context for work the app starts itself on behalf of `source`, with
+    /// the policy in force now.
     fn app_ctx(&self, source: Source) -> ToolCtx {
-        ToolCtx::new(source, self.policy.clone(), (self.clock)())
+        let policy = self.policy.snapshot(&source);
+        ToolCtx::new(source, policy, (self.clock)())
     }
 
     /// Calls tool `name` for `ctx`. Read tools answer at once. Change and

@@ -37,6 +37,7 @@
 //! and `core_files::analyze::is_system_dir`.
 
 mod denied;
+mod source;
 mod win;
 
 use std::path::{Component, Path, PathBuf, Prefix};
@@ -45,6 +46,7 @@ use serde::{Deserialize, Serialize};
 
 pub use denied::DeniedList;
 use denied::Use;
+pub use source::{FixedPolicy, PolicySource};
 #[cfg(test)]
 pub(crate) use win::{ATTR_DIRECTORY, ATTR_RECALL_ON_DATA_ACCESS, ATTR_REPARSE_POINT, FileInfo};
 pub(crate) use win::{Attributes, System};

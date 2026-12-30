@@ -1128,3 +1128,159 @@ fn an_unknown_step_kind_fails_the_plan() {
     assert!(report.error.unwrap().contains("test.gone"));
     assert!(h.journal(&plan.id).is_empty());
 }
+
+// ------------------------------------------------- the policy in force
+
+/// A policy source whose policy the test changes, as the user changes the
+/// agents' folders in Settings.
+struct Switchable(Mutex<Arc<PathPolicy>>);
+
+impl Switchable {
+    fn set(&self, policy: PathPolicy) {
+        *self.0.lock().unwrap() = Arc::new(policy);
+    }
+}
+
+impl PolicySource for Switchable {
+    fn snapshot(&self, _source: &Source) -> Arc<PathPolicy> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+/// `test.write` that checks its path with the step's policy, as real
+/// handlers do, when it runs and when it is undone.
+struct CheckedWrite;
+
+impl StepHandler for CheckedWrite {
+    fn kind(&self) -> &'static str {
+        "test.write"
+    }
+    fn needs_admin(&self, _step: &Step) -> bool {
+        false
+    }
+    fn run(&self, ctx: &ToolCtx, step: &Step) -> Result<Value, ToolError> {
+        let path = ctx.check_write(Path::new(step.params["path"].as_str().unwrap()))?;
+        std::fs::write(&path, "x").map_err(|e| ToolError::io(&path, &e))?;
+        Ok(json!({ "path": path }))
+    }
+    fn undo(&self, ctx: &ToolCtx, _step: &Step, journal: &Value) -> Result<(), ToolError> {
+        let path = ctx.check_write(Path::new(journal["path"].as_str().unwrap()))?;
+        std::fs::remove_file(&path).map_err(|e| ToolError::io(&path, &e))
+    }
+}
+
+/// An engine whose policy comes from `source`, and a folder for it.
+fn policy_engine() -> (Engine, Arc<Switchable>, TempDir) {
+    let dir = TempDir::new();
+    let mut registry = ToolRegistry::new();
+    registry.register_step(Arc::new(CheckedWrite)).unwrap();
+    registry
+        .register_tool(Arc::new(PlanTool {
+            spec: spec("test_change", Tier::Change, false),
+        }))
+        .unwrap();
+    let source = Arc::new(Switchable(Mutex::new(Arc::new(root_policy(&dir.0)))));
+    let mut parts = EngineParts::new(
+        Arc::new(registry),
+        Arc::new(AgentStore::open_in_memory().unwrap()),
+        Arc::new(PathPolicy::default()),
+    );
+    parts.policy = source.clone();
+    (Engine::new(parts), source, dir)
+}
+
+/// `dir` as the only (read-write) root.
+fn root_policy(dir: &Path) -> PathPolicy {
+    PathPolicy::for_tests(vec![crate::policy::Root {
+        path: dir.to_path_buf(),
+        access: crate::policy::Access::ReadWrite,
+    }])
+    .unwrap()
+}
+
+/// Queues a plan writing `dir\a.txt`.
+fn queue_write(engine: &Engine, dir: &Path) -> PlanRecord {
+    let ctx = ToolCtx::new(
+        Source::External {
+            client: "test".into(),
+        },
+        Arc::new(PathPolicy::default()),
+        T0,
+    );
+    let args =
+        json!({ "steps": [{ "kind": "test.write", "path": dir.join("a.txt"), "text": "a" }] });
+    let CallOutcome::Plan(plan) = engine
+        .call_tool(&ctx, "test_change", args, WaitMode::Queue, &mut |_| {})
+        .unwrap()
+    else {
+        panic!("expected a plan")
+    };
+    engine.store().get_plan(&plan.plan_id).unwrap().unwrap()
+}
+
+#[test]
+fn approve_uses_the_policy_in_force_when_the_user_allows() {
+    let (engine, source, dir) = policy_engine();
+    let record = queue_write(&engine, &dir.0);
+    // The user removes the folder from the agents' folders, then allows.
+    source.set(PathPolicy::for_tests(vec![]).unwrap());
+    let ApproveOutcome::Executed(report) = engine
+        .approve(&record.plan.id, &record.plan.hash, USER_ACTOR)
+        .unwrap()
+    else {
+        panic!("nobody waits: it runs here")
+    };
+    assert_eq!(report.state, PlanState::Failed);
+    let error = report.error.unwrap();
+    assert!(
+        error.contains("outside the folders agents may use"),
+        "{error}"
+    );
+    assert!(!dir.0.join("a.txt").exists());
+
+    // Put back, a new plan runs.
+    source.set(root_policy(&dir.0));
+    let record = queue_write(&engine, &dir.0);
+    let ApproveOutcome::Executed(report) = engine
+        .approve(&record.plan.id, &record.plan.hash, USER_ACTOR)
+        .unwrap()
+    else {
+        panic!("nobody waits: it runs here")
+    };
+    assert_eq!(report.state, PlanState::Done);
+    assert!(dir.0.join("a.txt").exists());
+}
+
+#[test]
+fn undo_uses_the_policy_in_force_when_the_user_undoes() {
+    let (engine, source, dir) = policy_engine();
+    let record = queue_write(&engine, &dir.0);
+    engine
+        .approve(&record.plan.id, &record.plan.hash, USER_ACTOR)
+        .unwrap();
+    assert!(dir.0.join("a.txt").exists());
+
+    source.set(PathPolicy::for_tests(vec![]).unwrap());
+    let error = engine
+        .undo_step(&record.plan.id, 0, USER_ACTOR)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("outside the folders agents may use"),
+        "{error}"
+    );
+    let error = engine
+        .undo_plan(&record.plan.id, USER_ACTOR)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("outside the folders agents may use"),
+        "{error}"
+    );
+    assert!(dir.0.join("a.txt").exists(), "nothing was undone");
+
+    source.set(root_policy(&dir.0));
+    let report = engine.undo_plan(&record.plan.id, USER_ACTOR).unwrap();
+    assert_eq!(report.undone, vec![0]);
+    assert!(!dir.0.join("a.txt").exists());
+}
