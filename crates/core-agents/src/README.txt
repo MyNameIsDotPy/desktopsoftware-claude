@@ -12,5 +12,4 @@ parallel without editing a shared enum:
   fingerprint.rs  Fingerprint of a path at planning time (exists, size, mtime)
   step.rs         StepHandler trait and the StepHandlers registry by kind
   registry.rs     ToolRegistry: tools and step handlers, checked calls
-  policy.rs       PathPolicy, Root, Access, PolicyError (stub until T1.2:
-                  every check fails closed)
+  policy/         PathPolicy: roots, always-denied list, path checks
