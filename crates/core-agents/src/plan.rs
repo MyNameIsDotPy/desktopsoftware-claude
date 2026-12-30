@@ -16,6 +16,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::error::ToolError;
 use crate::fingerprint::Fingerprint;
 use crate::ids::PlanId;
 use crate::tool::{Risk, Source};
@@ -147,14 +148,15 @@ struct Hashed<'a> {
 
 impl Plan {
     /// Stores `draft` as a new plan with a fresh id, made at `now_ms`,
-    /// expiring 24 h later, with its hash.
+    /// expiring 24 h later, with its hash. Fails if the plan cannot be
+    /// serialised for hashing (see [`Plan::compute_hash`]).
     pub fn new(
         draft: PlanDraft,
         source: Source,
         tool: &str,
         args: serde_json::Value,
         now_ms: i64,
-    ) -> Self {
+    ) -> Result<Self, ToolError> {
         let mut plan = Self {
             id: PlanId::new(),
             source,
@@ -169,14 +171,18 @@ impl Plan {
             expires_ms: now_ms.saturating_add(PLAN_TTL_MS),
             hash: String::new(),
         };
-        plan.hash = plan.compute_hash();
-        plan
+        plan.hash = plan.compute_hash()?;
+        Ok(plan)
     }
 
     /// SHA-256 over a canonical serialisation of every field but `hash`:
     /// JSON with object keys sorted and no whitespace, so the hash does not
     /// depend on key order or on serde_json's map features.
-    pub fn compute_hash(&self) -> String {
+    ///
+    /// Serialisation can fail (e.g. a path that is not valid Unicode), and
+    /// then there is no hash: a fallback value would make different plans
+    /// hash alike.
+    pub fn compute_hash(&self) -> Result<String, ToolError> {
         let hashed = Hashed {
             id: &self.id,
             source: &self.source,
@@ -190,17 +196,21 @@ impl Plan {
             created_ms: self.created_ms,
             expires_ms: self.expires_ms,
         };
-        // Serialising these plain types into a Value cannot fail.
-        let value = serde_json::to_value(&hashed).unwrap_or(serde_json::Value::Null);
+        let value = serde_json::to_value(&hashed).map_err(|err| {
+            ToolError::Failed(format!(
+                "The plan could not be prepared for approval: {err}."
+            ))
+        })?;
         let mut text = String::from(HASH_DOMAIN);
         canonical_json(&value, &mut text);
         let digest = Sha256::digest(text.as_bytes());
-        digest.iter().map(|b| format!("{b:02x}")).collect()
+        Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
     }
 
-    /// Whether the stored hash still matches the content.
+    /// Whether the stored hash still matches the content. Fails closed: a
+    /// plan whose hash cannot be computed does not match.
     pub fn hash_matches(&self) -> bool {
-        self.compute_hash() == self.hash
+        self.compute_hash().is_ok_and(|hash| hash == self.hash)
     }
 
     /// Whether the plan has expired at `now_ms`.
@@ -249,7 +259,7 @@ fn canonical_json(value: &serde_json::Value, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     fn step(index: u32, to: &str) -> Step {
         Step {
@@ -279,6 +289,32 @@ mod tests {
             json!({ "b": 1, "a": 2 }),
             1_000,
         )
+        .unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unhashable_plan_is_refused() {
+        use std::os::windows::ffi::OsStringExt;
+        // A lone surrogate: a valid Windows path that is not valid Unicode.
+        let path = std::path::PathBuf::from(std::ffi::OsString::from_wide(&[0xD800]));
+        let draft = PlanDraft {
+            summary: "Odd path".into(),
+            steps: vec![step(0, "b.txt")],
+            fingerprints: vec![Fingerprint {
+                path,
+                exists: true,
+                is_dir: false,
+                size: 1,
+                modified_ms: 1,
+            }],
+            needs_admin: false,
+            undoable: Undoable::Yes,
+        };
+        let source = Source::External {
+            client: "test".into(),
+        };
+        assert!(Plan::new(draft, source, "files_move", Value::Null, 0).is_err());
     }
 
     #[test]

@@ -107,11 +107,12 @@ pub enum RunnerKind {
 }
 
 impl RunnerKind {
-    /// The name used on the wire and in audit actors (same as serde).
+    /// The kebab-case name used in audit actors (`claude-code`, `opencode`,
+    /// `ollama`). The serde wire form stays camelCase.
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::ClaudeCode => "claudeCode",
-            Self::OpenCode => "openCode",
+            Self::ClaudeCode => "claude-code",
+            Self::OpenCode => "opencode",
             Self::Ollama => "ollama",
         }
     }
@@ -262,7 +263,15 @@ mod tests {
             json,
             serde_json::json!({ "kind": "run", "runId": run_id.as_str(), "runner": "claudeCode" })
         );
-        assert_eq!(source.actor(), format!("agent:claudeCode:{run_id}"));
+        assert_eq!(source.actor(), format!("agent:claude-code:{run_id}"));
+        assert_eq!(RunnerKind::ClaudeCode.as_str(), "claude-code");
+        assert_eq!(RunnerKind::OpenCode.as_str(), "opencode");
+        assert_eq!(RunnerKind::Ollama.as_str(), "ollama");
+        let open = Source::Run {
+            run_id: run_id.clone(),
+            runner: RunnerKind::OpenCode,
+        };
+        assert_eq!(open.actor(), format!("agent:opencode:{run_id}"));
         let ext = Source::External {
             client: "claude-code".into(),
         };

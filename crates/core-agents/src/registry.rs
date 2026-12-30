@@ -138,10 +138,11 @@ impl ToolRegistry {
 
     /// Checks a draft built by the tool `spec` before it is stored:
     ///
+    /// - there is at least one step;
     /// - steps are numbered 0, 1, 2... in order;
     /// - every step kind has a registered handler;
-    /// - `needs_admin` is set if any step needs it, and only for a tool
-    ///   whose spec declares `needs_admin`;
+    /// - `needs_admin` is set exactly when a step's handler needs it, and
+    ///   only for a tool whose spec declares `needs_admin`;
     /// - no step claims less risk than its tier (and admin need) gives;
     /// - `undoable: Yes` only if every step is undoable;
     /// - Command plans are never undoable (ADR-003).
@@ -152,6 +153,11 @@ impl ToolRegistry {
                 spec.name
             )))
         };
+        if draft.steps.is_empty() {
+            return Err(ToolError::Failed(
+                "The plan has no steps, so there is nothing to approve.".into(),
+            ));
+        }
         let mut any_admin = false;
         for (i, step) in draft.steps.iter().enumerate() {
             if usize::try_from(step.index).ok() != Some(i) {
@@ -171,6 +177,10 @@ impl ToolRegistry {
         }
         if any_admin && !draft.needs_admin {
             return bad("a step needs administrator rights but the plan does not say so.".into());
+        }
+        if draft.needs_admin && !any_admin {
+            // An unneeded admin prompt trains users to click yes.
+            return bad("it asks for administrator rights but no step needs them.".into());
         }
         if draft.needs_admin && !spec.needs_admin {
             return bad("it needs administrator rights but the tool does not declare that.".into());
@@ -386,6 +396,22 @@ mod tests {
         let change = spec("c", Tier::Change, false);
         let admin = spec("a", Tier::Change, true);
         let command = spec("x", Tier::Command, false);
+        // Empty plan.
+        assert_eq!(
+            r.check_draft(&change, &draft(vec![], false, Undoable::No)),
+            Err(ToolError::Failed(
+                "The plan has no steps, so there is nothing to approve.".into()
+            ))
+        );
+        // Admin claimed though no step's handler needs it.
+        let d = draft(
+            vec![step("test.touch", Risk::High, true)],
+            true,
+            Undoable::Yes,
+        );
+        let err = r.check_draft(&admin, &d).unwrap_err().to_string();
+        assert!(err.contains("no step needs them"), "{err}");
+
         let ok = draft(
             vec![step("test.touch", Risk::Medium, true)],
             false,
