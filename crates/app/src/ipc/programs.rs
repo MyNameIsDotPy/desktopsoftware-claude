@@ -163,6 +163,7 @@ pub async fn programs_update(app: AppHandle, ids: Vec<String>) -> Result<Program
             audit.record(
                 "programs.update",
                 "end",
+                "user",
                 Privilege::Standard,
                 if ok {
                     AuditOutcome::Success
