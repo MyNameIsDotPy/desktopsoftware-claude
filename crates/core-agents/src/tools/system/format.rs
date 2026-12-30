@@ -38,6 +38,36 @@ pub(super) fn round1(value: f32) -> f64 {
     (f64::from(value) * 10.0).round() / 10.0
 }
 
+/// The most bytes of JSON one tool call returns (ADR-015: the Ollama loop
+/// caps tool output at 16 KB per call).
+pub const MAX_OUTPUT: usize = 16 * 1024;
+
+/// Bytes of JSON a tool's list may use, leaving room for its counts,
+/// flags and the summary under [`MAX_OUTPUT`].
+pub(super) const LIST_BUDGET: usize = 12 * 1024;
+
+/// The first items, at most `limit` of them and at most `budget` bytes of
+/// JSON in all, so a list of long entries can't overflow [`MAX_OUTPUT`].
+/// The caller compares the length with the input's to set `truncated`.
+pub(super) fn take_within<T: serde::Serialize>(
+    items: impl IntoIterator<Item = T>,
+    limit: usize,
+    budget: usize,
+) -> Vec<T> {
+    let mut used = 0;
+    let mut kept = Vec::new();
+    for item in items.into_iter().take(limit) {
+        // The comma between entries counts too.
+        let size = serde_json::to_vec(&item).map_or(budget, |json| json.len()) + 1;
+        if used + size > budget {
+            break;
+        }
+        used += size;
+        kept.push(item);
+    }
+    kept
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,6 +87,17 @@ mod tests {
         assert_eq!(cut("abcdefghijkl", 8), "abcde...");
         let accents = "é".repeat(20);
         assert_eq!(cut(&accents, 5).chars().count(), 5);
+    }
+
+    #[test]
+    fn lists_stop_at_the_limit_or_the_budget() {
+        let items: Vec<String> = (0..100).map(|i| format!("{i:08}")).collect();
+        // Each item is 10 bytes of JSON plus a comma.
+        assert_eq!(take_within(items.clone(), 5, 10_000).len(), 5);
+        assert_eq!(take_within(items.clone(), 100, 55).len(), 5);
+        assert_eq!(take_within(items.clone(), 100, 54).len(), 4);
+        let huge = vec!["x".repeat(20_000)];
+        assert!(take_within(huge, 10, LIST_BUDGET).is_empty());
     }
 
     #[test]

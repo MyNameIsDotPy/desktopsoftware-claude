@@ -6,11 +6,11 @@
 //! | Tool | Arguments | Reuses |
 //! |---|---|---|
 //! | `system_overview` | none | `sysinfo`, `core-system` os, `core-metrics` disks, WMI GPUs |
-//! | `system_startup_list` | none | `core-system` [`StartupManager`](core_system::StartupManager) |
+//! | `system_startup_list` | `limit` | `core-system` [`StartupManager`](core_system::StartupManager) |
 //! | `system_services_list` | `filter`, `limit` | `core-process` services |
 //! | `system_processes_list` | `sortBy`, `limit` | `core-process` processes |
 //! | `system_cleaner_scan` | `categories` | `core-cleaner` [`plan`](core_cleaner::plan) |
-//! | `system_debloat_state` | none | `core-debloat` catalog, in effect, installed apps |
+//! | `system_debloat_state` | `category`, `limit`, `includeDescriptions` | `core-debloat` catalog, in effect, installed apps |
 //! | `system_disk_health` | none | `core-metrics` disks and SMART |
 //!
 //! Every tool here is [`Tier::Read`](crate::Tier::Read), needs no
@@ -20,8 +20,8 @@
 //! behind [`SystemSource`] so argument parsing, limits, sorting and
 //! summaries are tested with a fake; [`LiveSource`] is the real one.
 //!
-//! Results are bounded: lists have a default and a maximum length and long
-//! texts are cut, so one call never floods the model's context.
+//! Results are bounded: lists have a default and a maximum length, long
+//! texts are cut, and every answer stays under [`MAX_OUTPUT`] (16 KB, ADR-015).
 
 mod args;
 mod cleaner;
@@ -45,6 +45,7 @@ use crate::tool::{Tier, ToolSpec};
 pub use cleaner::CleanerScan;
 pub use debloat::DebloatState;
 pub use disk_health::DiskHealthTool;
+pub use format::MAX_OUTPUT;
 pub use overview::Overview;
 pub use processes::ProcessesList;
 pub use services::ServicesList;
@@ -163,6 +164,7 @@ mod tests {
             assert!(!result.summary.is_empty());
             assert!(!result.summary.contains('\n'), "{}", spec.name);
             assert!(result.data.is_object(), "{}", spec.name);
+            assert!(result.data.to_string().len() < MAX_OUTPUT, "{}", spec.name);
             // An unknown argument is refused with a readable sentence.
             let error = registry
                 .call(&spec.name, &ctx, serde_json::json!({ "bogus": 1 }))

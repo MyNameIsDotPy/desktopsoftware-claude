@@ -11,11 +11,11 @@ changes the system.
   args.rs         strict argument parsing with readable errors
   format.rs       sizes, plurals, cutting long texts
   overview.rs     system_overview
-  startup.rs      system_startup_list
+  startup.rs      system_startup_list     (limit)
   services.rs     system_services_list    (filter, limit)
   processes.rs    system_processes_list   (sortBy, limit)
   cleaner.rs      system_cleaner_scan     (categories)
-  debloat.rs      system_debloat_state
+  debloat.rs      system_debloat_state    (category, limit, includeDescriptions)
   disk_health.rs  system_disk_health
   fake.rs         the fake SystemSource the unit tests use
 

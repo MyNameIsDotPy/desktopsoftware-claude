@@ -10,6 +10,7 @@
 
 use std::sync::Arc;
 
+use core_agents::tools::system::MAX_OUTPUT;
 use core_agents::{PathPolicy, Source, ToolCtx, ToolOutcome, ToolRegistry, ToolResult};
 use serde_json::{Value, json};
 
@@ -31,14 +32,14 @@ fn ctx() -> ToolCtx {
 
 /// The tool's answer, or `None` when this PC can't give the data.
 fn call(name: &str, args: Value) -> Option<ToolResult> {
-    match registry().call(name, &ctx(), args) {
+    match registry().call(name, &ctx(), args.clone()) {
         Ok(ToolOutcome::Done(result)) => {
             assert!(!result.summary.is_empty(), "{name}: empty summary");
             assert!(!result.summary.contains('\n'), "{name}: multi-line summary");
             assert!(result.data.is_object(), "{name}: data is not an object");
-            // Bounded output: well under what a model context can take.
-            let size = result.data.to_string().len();
-            assert!(size < 512 * 1024, "{name}: {size} bytes of data");
+            // ADR-015: the Ollama loop takes at most 16 KB per tool call.
+            let size = result.data.to_string().len() + result.summary.len();
+            assert!(size < MAX_OUTPUT, "{name} {args}: {size} bytes");
             // Shown with `--nocapture`, to read the summaries by eye.
             eprintln!("{name} ({size} bytes): {}", result.summary);
             Some(result)
@@ -155,6 +156,31 @@ fn cleaner_scan_is_a_dry_run() {
         assert!(category["runningApps"].is_array());
     }
     assert_eq!(result.data["totalBytes"].as_u64().unwrap(), sum);
+}
+
+/// The largest answers each tool can give still fit in 16 KB (`call`
+/// asserts the size); the default calls are checked by the other tests.
+#[test]
+fn largest_answers_fit_in_16_kb() {
+    call("system_startup_list", json!({ "limit": 200 }));
+    call("system_services_list", json!({ "limit": 200 }));
+    call("system_processes_list", json!({ "limit": 200 }));
+    call(
+        "system_cleaner_scan",
+        json!({ "categories": ["user-temp"] }),
+    );
+    let Some(all) = call(
+        "system_debloat_state",
+        json!({ "limit": 200, "includeDescriptions": true }),
+    ) else {
+        return;
+    };
+    for category in all.data["categories"].as_array().unwrap() {
+        call(
+            "system_debloat_state",
+            json!({ "category": category, "limit": 200, "includeDescriptions": true }),
+        );
+    }
 }
 
 #[test]

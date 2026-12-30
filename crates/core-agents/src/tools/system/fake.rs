@@ -94,7 +94,12 @@ pub fn service(name: &str, display: &str, state: ServiceState) -> ServiceInfo {
 pub fn item(id: &str, kind: ChangeKind, target: &str, privilege: Privilege) -> DebloatItem {
     DebloatItem {
         id: id.to_owned(),
-        category: "Privacy".to_owned(),
+        category: if kind == ChangeKind::Appx {
+            "Bundled apps"
+        } else {
+            "Privacy"
+        }
+        .to_owned(),
         name: format!("Item {id}"),
         description: format!("Does {id}."),
         recommendation: Recommendation::Safe,
