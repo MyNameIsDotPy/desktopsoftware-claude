@@ -28,6 +28,7 @@
 //! built with, so a folder removed in Settings is not used by an approval
 //! made afterwards.
 
+pub mod acl;
 pub mod audit;
 pub mod events;
 pub mod ipc;

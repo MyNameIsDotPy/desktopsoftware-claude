@@ -53,7 +53,11 @@ pub fn is_token(text: &str) -> bool {
 pub fn load_or_create(path: &Path) -> Result<String, String> {
     match std::fs::read(path) {
         Ok(bytes) => match serde_json::from_slice::<String>(&bytes) {
-            Ok(token) if is_token(&token) => return Ok(token),
+            Ok(token) if is_token(&token) => {
+                // Files from before the access list was set get it now.
+                restrict(path);
+                return Ok(token);
+            }
             _ => tracing::warn!("the MCP token file was not valid; making a new token"),
         },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -67,7 +71,18 @@ pub fn load_or_create(path: &Path) -> Result<String, String> {
 /// Stores `token` at `path`, all or nothing.
 pub fn write_token(path: &Path, token: &str) -> Result<(), String> {
     crate::store::write(path, &token)
-        .map_err(|error| format!("The MCP token could not be saved: {error}."))
+        .map_err(|error| format!("The MCP token could not be saved: {error}."))?;
+    // The rename gave the file its folder's access list; narrow it again.
+    restrict(path);
+    Ok(())
+}
+
+/// Gives the token file a user-only access list; a failure is logged (the
+/// token is still usable) and never stops the app.
+fn restrict(path: &Path) {
+    if let Err(error) = super::acl::restrict_to_current_user(path) {
+        tracing::warn!(%error, "the MCP token file could not be limited to the current user");
+    }
 }
 
 /// How long the external client's changes wait for the user, read when

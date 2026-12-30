@@ -6,6 +6,7 @@ state, the MCP server's start and stop, tokens, events and the agents_*
 commands. The engine itself has no Tauri; this folder is only wiring.
 Design: docs/agents/, command spec: docs/agents/ipc.md.
 
+acl.rs      User-only access list for the token file.
 mod.rs      AgentsState / Agents: store, engine, policy, server, upkeep
             thread; start-up recovery; approve/deny/undo as the user.
 ipc.rs      agents_* commands, their argument checks and views.
