@@ -8,6 +8,20 @@ same file. Shared files (`crates/app/src/lib.rs`, `Cargo.toml`s, `routes.ts`,
 `bridge.ts`, `types/models.ts`) are touched in small, separate commits and
 merged by the tech lead in order.
 
+## Status
+
+| Milestone | Done | Open |
+|---|---|---|
+| M0 | T0.1, T0.2, T0.3 | - |
+| M1 | T1.1-T1.12, T1.14 (merged into `feat/agent-automation`); T1.13 docs ([../agents.md](../agents.md), permissions, threat model, changelog) | - |
+| M2 | T2.1 (spike, ADR-006), T2.3 (job cancellation) | T2.2, T2.4-T2.7 |
+| M3-M5 | - | all |
+
+As built in M1: the MCP server lives in `core-agents` (T1.9), `run_command`
+is offered to agents (T1.8), the elevated helper runs only allowlisted step
+kinds and none are allowlisted yet (system change tools come in T4.5), and
+each connected client has its own token (T1.12).
+
 ## M0 Setup (tech lead)
 
 | Id | Task | Done when |

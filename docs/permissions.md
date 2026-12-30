@@ -30,6 +30,20 @@ Privilege levels:
 | Remove provisioned Appx | L1 | Often reinstall | Typed confirmation |
 | HKCU customization tweaks | L0 | Yes | Hive backup |
 | HKLM tweaks / services | L1 | Yes | Hive backup, typed confirmation |
+| Agents: MCP server on `127.0.0.1` | L0 | n/a | Loopback only, bearer token, `Origin`/`Host` checked; off with *Agent settings > MCP server*. See [agents.md](agents.md) |
+| Agents: connect Claude Code / OpenCode | L0 | Yes | `claude mcp add/remove --scope user utility`; OpenCode: only `mcp.servers.utility` in `opencode.json`, backup `opencode.json.before-utility` once; each client its own token, revoked on disconnect |
+| Agents: `roots_list`, `plan_status`, `history_recent` | L0 | n/a | Read; an agent sees only its own plans |
+| Agents: `files_list`, `files_search`, `files_stat`, `files_read_text`, `files_largest`, `files_duplicates` | L0 | n/a | Read, inside the allowed folders only; secret locations always denied; text only, 64 KB by default; online-only OneDrive files skipped, never downloaded |
+| Agents: `files_mkdir` (step `files.mkdir`) | L0 | Yes | Plan + Allow; undo removes the folder if still empty |
+| Agents: `files_move`, `files_sort` (steps `files.move`, `files.mkdir`) | L0 | Yes | Plan + Allow; never overwrites (free name); nothing moved out of OneDrive; fingerprints re-checked before each step |
+| Agents: `files_rename` (step `files.rename`) | L0 | Yes | Plan + Allow |
+| Agents: `files_recycle` (step `files.recycle`) | L0 | Recycle Bin | Plan + Allow, marked risky; only to the Recycle Bin, refused if Windows would delete for good; restored from the Recycle Bin, not by the app's Undo |
+| Agents: `projects_find`, `projects_git_status`, `projects_summary` | L0 | n/a | Read; git with read-only subcommands only |
+| Agents: `projects_outdated` | L0 | n/a | Read, **network**: package names to npm / crates.io |
+| Agents: `projects_run_check` (step `projects.run_check`) | L0 | No | Command: Allow showing the exact command line; the project's own check in its folder; never elevated; output capped |
+| Agents: `run_command` (step `shell.run`) | L0 | No | Command: Allow, then a second confirmation with the exact text; PowerShell `-NoProfile -NonInteractive` in an allowed folder; refused while the app is elevated; timeout 120 s (max 30 min); output capped; process tree ended on timeout |
+| Agents: `system_overview`, `system_startup_list`, `system_services_list`, `system_processes_list`, `system_cleaner_scan`, `system_debloat_state`, `system_disk_health` | L0 | n/a | Read; only the listing and planning functions of the pages |
+| Agents: administrator steps | L1 | Per step | One-time elevated helper (`--agent-elevated`) after Allow and one UAC prompt per plan; plan over a user-only named pipe with a nonce, checked against the parent process; only allowlisted step kinds (none yet: system change tools come later), never commands; re-validates, then exits |
 | Disable Defender / security policy | **L2** | — | **Never implemented** |
 
 > This table is maintained by hand today and will be generated from operation IDs

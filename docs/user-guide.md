@@ -144,3 +144,9 @@ native Rust and never runs PowerShell scripts.
 **Audit log** records cleaning, quarantine, startup and customization actions:
 time, operation, phase, privilege, outcome and a keyed hash of the target.
 Paths are never stored in clear text and the log stays on your machine.
+
+## Agents
+
+**Agents** lets AI agents such as Claude Code and OpenCode use the app's tools in
+the folders you choose; every change waits for your Allow and most can be undone.
+See [agents.md](agents.md).
