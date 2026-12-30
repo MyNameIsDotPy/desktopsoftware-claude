@@ -44,6 +44,7 @@ pub mod registry;
 pub mod step;
 pub mod store;
 pub mod tool;
+pub mod tools;
 
 pub use error::ToolError;
 pub use fingerprint::Fingerprint;

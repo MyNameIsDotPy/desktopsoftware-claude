@@ -9,16 +9,26 @@ repository.workspace = true
 description = "Agent automation engine: tools, plans, path policy and registry (no Tauri)."
 
 [dependencies]
-# Path normalisation, containment and reparse-point checks (ADR-008).
+# Path checks (ADR-008) and the cleaner's plans for the system tools.
 core-cleaner = { path = "../core-cleaner" }
 # `is_system_dir` (ADR-008).
 core-files = { path = "../core-files" }
+# The app's own features, reused by the system tools (ADR-001).
+core-debloat = { path = "../core-debloat" }
+# Disks and SMART only; the tools need no GPU telemetry (NVML).
+core-metrics = { path = "../core-metrics", default-features = false }
+core-model = { path = "../core-model" }
+core-process = { path = "../core-process" }
+core-system = { path = "../core-system" }
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 # The agents database (ADR-010); same version and features as core-storage.
 rusqlite = { version = "0.44", features = ["bundled"] }
 sha2 = "0.11"
+# OS version, CPU and memory for `system_overview`; the version core-metrics
+# and core-process use.
+sysinfo = "0.40"
 thiserror.workspace = true
 # Random plan and run ids (v4). Already in the dependency tree through Tauri.
 uuid = { version = "1", features = ["v4"] }
@@ -33,3 +43,6 @@ windows = { version = "0.62", features = [
     "Win32_System_Com",
     "Win32_UI_Shell",
 ] }
+# GPU names for `system_overview` (`Win32_VideoController`); the version
+# core-metrics and core-drivers use.
+wmi = "0.18"

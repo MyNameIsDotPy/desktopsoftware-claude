@@ -571,15 +571,22 @@ name = "core-agents"
 version = "1.6.0"
 dependencies = [
  "core-cleaner",
+ "core-debloat",
  "core-files",
+ "core-metrics",
+ "core-model",
+ "core-process",
+ "core-system",
  "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "sysinfo",
  "thiserror 2.0.21",
  "tracing",
  "uuid",
  "windows",
+ "wmi",
 ]
 
 [[package]]
