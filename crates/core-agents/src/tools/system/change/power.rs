@@ -12,7 +12,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::super::args::Args;
-use super::{Planned, SystemActions, change_spec, changed, finish, journal, kinds, params, record};
+use super::{
+    Planned, SystemActions, SystemChangeEnv, change_spec, changed, finish, journal, kinds, params,
+    record,
+};
 use crate::error::ToolError;
 use crate::plan::Step;
 use crate::step::StepHandler;
@@ -28,6 +31,20 @@ fn is_guid(text: &str) -> bool {
             .all(|(part, len)| part.len() == len && part.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
+/// What the step and the tool say while the app keeps a plan pinned (its
+/// watchdog would switch the plan back). The pin is never removed for the
+/// agent.
+pub const PINNED: &str =
+    "A power plan is pinned in the app (Utility > Power). Unpin it there first.";
+
+/// Refuses while a power plan is pinned in the app.
+fn check_not_pinned(env: &SystemChangeEnv) -> Result<(), ToolError> {
+    match env.pinned_power_plan() {
+        Some(_) => Err(ToolError::Failed(PINNED.into())),
+        None => Ok(()),
+    }
+}
+
 fn active(plans: &[PowerPlan]) -> Option<&PowerPlan> {
     plans.iter().find(|p| p.active)
 }
@@ -36,19 +53,20 @@ fn active(plans: &[PowerPlan]) -> Option<&PowerPlan> {
 pub struct PowerPlanTool {
     spec: ToolSpec,
     actions: Arc<dyn SystemActions>,
+    env: Arc<SystemChangeEnv>,
 }
 
 impl PowerPlanTool {
-    /// The tool over `actions`.
-    pub fn new(actions: Arc<dyn SystemActions>) -> Self {
+    /// The tool over `actions`; `env` says whether a plan is pinned.
+    pub fn new(actions: Arc<dyn SystemActions>, env: Arc<SystemChangeEnv>) -> Self {
         Self {
             spec: change_spec(
                 "system_power_plan_set",
                 "Switch the power plan",
                 "Proposes to make another existing power plan the active one (its GUID, as \
                  `powercfg /L` lists it). Undoable: undo switches back to the plan that was \
-                 active before. Needs no administrator rights. Nothing changes until the user \
-                 allows the plan.",
+                 active before. Needs no administrator rights. Refused while a power plan is \
+                 pinned in the app. Nothing changes until the user allows the plan.",
                 false,
                 json!({
                     "type": "object",
@@ -65,6 +83,7 @@ impl PowerPlanTool {
                 }),
             ),
             actions,
+            env,
         }
     }
 }
@@ -108,6 +127,7 @@ impl Tool for PowerPlanTool {
             )));
         }
         ctx.check_cancelled()?;
+        check_not_pinned(&self.env)?;
         let plans = self.actions.power_plans();
         let target = plans
             .iter()
@@ -153,12 +173,13 @@ impl Tool for PowerPlanTool {
 /// Runs `system.power_plan_set` steps.
 pub struct PowerPlanHandler {
     actions: Arc<dyn SystemActions>,
+    env: Arc<SystemChangeEnv>,
 }
 
 impl PowerPlanHandler {
-    /// The handler over `actions`.
-    pub fn new(actions: Arc<dyn SystemActions>) -> Self {
-        Self { actions }
+    /// The handler over `actions`; `env` says whether a plan is pinned.
+    pub fn new(actions: Arc<dyn SystemActions>, env: Arc<SystemChangeEnv>) -> Self {
+        Self { actions, env }
     }
 }
 
@@ -179,6 +200,7 @@ impl StepHandler for PowerPlanHandler {
                 "The power plan id is not valid.".into(),
             ));
         }
+        check_not_pinned(&self.env)?;
         let plans = self.actions.power_plans();
         if !plans
             .iter()
@@ -211,6 +233,8 @@ impl StepHandler for PowerPlanHandler {
         ctx.check_cancelled()?;
         let p: PowerParams = params(step)?;
         let j: PowerJournal = journal(data)?;
+        // The watchdog would switch it back to the pinned plan.
+        check_not_pinned(&self.env)?;
         if !j.set.eq_ignore_ascii_case(&p.guid) || !is_guid(&j.previous) {
             return Err(ToolError::Failed(
                 "The undo record belongs to another step.".into(),
@@ -289,6 +313,48 @@ mod tests {
         fake.set_active_plan(BALANCED);
         let error = undo(&registry, &draft.steps[0], &data).unwrap_err();
         assert!(error.to_string().contains("left as it is"), "{error}");
+        assert_eq!(fake.changes().len(), 1);
+    }
+
+    #[test]
+    fn a_pinned_plan_is_refused_at_planning_run_and_undo() {
+        use std::sync::Mutex;
+
+        // The app's pin, read the way its watchdog reads it.
+        let pinned = Arc::new(Mutex::new(None::<String>));
+        let read = pinned.clone();
+        let env = SystemChangeEnv::new(std::env::temp_dir())
+            .with_power_pin(Arc::new(move || read.lock().unwrap().clone()));
+        let fake = Arc::new(Fake::default());
+        let mut registry = crate::registry::ToolRegistry::new();
+        super::super::register_changes_with(&mut registry, env, fake.clone()).unwrap();
+
+        // Planning while pinned.
+        *pinned.lock().unwrap() = Some(BALANCED.to_owned());
+        let error = registry
+            .call("system_power_plan_set", &ctx(), json!({ "guid": HIGH }))
+            .unwrap_err();
+        assert_eq!(error.to_string(), PINNED);
+
+        // Planned without a pin, pinned before it runs.
+        *pinned.lock().unwrap() = None;
+        let draft = plan(&registry, "system_power_plan_set", json!({ "guid": HIGH }));
+        *pinned.lock().unwrap() = Some(BALANCED.to_owned());
+        let error = run(&registry, &draft.steps[0]).unwrap_err();
+        assert_eq!(error.to_string(), PINNED);
+        assert!(fake.changes().is_empty(), "nothing switched");
+        assert_eq!(
+            pinned.lock().unwrap().as_deref(),
+            Some(BALANCED),
+            "never unpinned"
+        );
+
+        // Ran without a pin, pinned before the undo.
+        *pinned.lock().unwrap() = None;
+        let data = run(&registry, &draft.steps[0]).unwrap();
+        *pinned.lock().unwrap() = Some(HIGH.to_owned());
+        let error = undo(&registry, &draft.steps[0], &data).unwrap_err();
+        assert_eq!(error.to_string(), PINNED);
         assert_eq!(fake.changes().len(), 1);
     }
 

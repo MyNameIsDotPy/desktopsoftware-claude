@@ -130,7 +130,8 @@ impl Fixture {
             }])
             .unwrap(),
         );
-        let registry = Arc::new(crate::default_registry(store.clone()).unwrap());
+        let env = crate::tools::system::SystemChangeEnv::new(std::env::temp_dir());
+        let registry = Arc::new(crate::default_registry(store.clone(), env).unwrap());
         let engine = Arc::new(Engine::new(EngineParts::new(
             registry,
             store.clone(),

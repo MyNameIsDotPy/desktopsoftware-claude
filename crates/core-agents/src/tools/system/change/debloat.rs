@@ -183,10 +183,25 @@ impl Tool for DebloatApplyTool {
                 !appx,
             )?);
         }
-        let summary = match steps.as_slice() {
+        let mut summary = match steps.as_slice() {
             [only] => only.describe.clone(),
             _ => format!("Apply {} debloat items", steps.len()),
         };
+        let in_effect = skipped
+            .iter()
+            .filter(|s| s["reason"] == "already in effect")
+            .count();
+        let not_installed = skipped.len() - in_effect;
+        let mut left_out = Vec::new();
+        if in_effect > 0 {
+            left_out.push(format!("{in_effect} already in effect"));
+        }
+        if not_installed > 0 {
+            left_out.push(format!("{not_installed} not installed"));
+        }
+        if !left_out.is_empty() {
+            summary.push_str(&format!("; skipped {}", left_out.join(", ")));
+        }
         finish(
             summary,
             steps,
@@ -314,8 +329,12 @@ mod tests {
         );
         assert!(fake.changes().is_empty());
         assert!(!dir.0.join("debloat-backups.json").exists());
-        // "maps" is not installed, so it is left out.
+        // "maps" is not installed, so it is left out, and the summary says so.
         assert_eq!(draft.steps.len(), 3);
+        assert_eq!(
+            draft.summary,
+            "Apply 3 debloat items; skipped 1 not installed"
+        );
         assert_eq!(draft.steps[0].describe, "Apply \"Item telemetry\"");
         assert!(!needs_admin(&registry, &draft.steps[0]));
         assert!(draft.steps[0].undoable);
@@ -335,6 +354,17 @@ mod tests {
             json!({ "itemIds": ["solitaire"] }),
         );
         assert_eq!(draft.undoable, Undoable::No);
+
+        fake.in_effect.lock().unwrap().push("telemetry".into());
+        let draft = plan(
+            &registry,
+            "system_debloat_apply",
+            json!({ "itemIds": ["telemetry", "policy", "maps"] }),
+        );
+        assert_eq!(
+            draft.summary,
+            "Apply \"Item policy\" (needs administrator rights); skipped 1 already in effect, 1 not installed"
+        );
     }
 
     #[test]

@@ -20,6 +20,15 @@ impl PowerPlanState {
     pub fn new(pinned: Arc<Mutex<Option<String>>>) -> Self {
         Self { pinned }
     }
+
+    /// The pinned plan's GUID, as the watchdog reads it. The agents'
+    /// `system_power_plan_set` refuses while there is one.
+    pub fn pinned(&self) -> Option<String> {
+        self.pinned
+            .lock()
+            .unwrap_or_else(|held| held.into_inner())
+            .clone()
+    }
 }
 
 // -- Visual effects --------------------------------------------------------

@@ -89,7 +89,8 @@ They **propose changes**, and nothing happens until you allow them:
     never emptied by an agent;
   - apply debloat tweaks, backed up first. Removing a bundled app can't be
     undone (it comes back from the Microsoft Store), and the dialog says so;
-  - switch the power plan;
+  - switch the power plan (not while you have a plan pinned on the Power
+    page; unpin it there first);
   - create a restore point (administrator rights).
 
   Each step checks again, just before it runs, that what it changes is still

@@ -82,7 +82,7 @@ and its elevated helper; tests use a fake). The app's data folder comes in as
 | `system.service_control` | `{name, action?: start\|stop\|restart}` (after the start type) | always | start ↔ stop; a restart is not undoable |
 | `system.clean` | `{categories}`, one step per category, at most 10,000 files each | categories with `requires_admin()` | restore the quarantine ids; refused if a quarantine note points outside the category's folders |
 | `system.debloat_apply` | `{itemIds}`, one step per item | items with the elevated privilege | `DebloatBackups::revert_known(item)`; app (Appx) removal is not undoable |
-| `system.power_plan_set` | `{guid}`, one step | never | the previous active plan |
+| `system.power_plan_set` | `{guid}`, one step; refused at planning, run and undo while a plan is pinned in the app (Utility > Power), never unpinned for the agent | never | the previous active plan |
 | `system.restore_point` | `{description}`, one step | always | none (a safety net, not a change) |
 
 - Planning only reads, and stores the "before" state it saw in the step's

@@ -60,7 +60,7 @@ pub fn serve_if_asked() {
 #[cfg_attr(not(windows), allow(dead_code))]
 fn registry(data: &std::path::Path) -> Result<ToolRegistry, String> {
     let store = AgentStore::open_in_memory().map_err(|error| error.to_string())?;
-    super::registry(Arc::new(store), data)
+    super::registry(Arc::new(store), data, None)
 }
 
 #[cfg(windows)]
@@ -203,7 +203,7 @@ mod tests {
         let data = std::env::temp_dir().join("the-helper-has-the-app-tools");
         let registry = super::registry(&data).unwrap();
         let store = std::sync::Arc::new(core_agents::AgentStore::open_in_memory().unwrap());
-        let app = crate::agents::registry(store, &data).unwrap();
+        let app = crate::agents::registry(store, &data, None).unwrap();
         let names = |r: &core_agents::ToolRegistry| {
             r.specs().into_iter().map(|s| s.name).collect::<Vec<_>>()
         };

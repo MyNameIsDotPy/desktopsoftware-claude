@@ -50,7 +50,7 @@ Privilege levels:
 | Agents: `system_clean` (step `system.clean`), Windows folders (Windows temp, Prefetch, Windows Update, Delivery Optimization, logs) | L1 | Quarantine | Elevated helper; otherwise as above; undo refuses quarantine notes that point outside the category's folders |
 | Agents: `system_debloat_apply` (step `system.debloat_apply`), standard items | L0 | Yes / Appx: No | Plan + Allow; backups in `DebloatBackups` first; undo reverts only what the catalog item changes; app removal marked not undoable |
 | Agents: `system_debloat_apply` (step `system.debloat_apply`), elevated items (HKLM, scheduled tasks) | L1 | Yes | Elevated helper; otherwise as above |
-| Agents: `system_power_plan_set` (step `system.power_plan_set`) | L0 | Yes | Plan + Allow; undo switches back to the previous plan |
+| Agents: `system_power_plan_set` (step `system.power_plan_set`) | L0 | Yes | Plan + Allow; refused while a plan is pinned on the Power page (never unpinned for the agent); undo switches back to the previous plan |
 | Agents: `system_restore_point` (step `system.restore_point`) | L1 | n/a | Elevated helper; a safety net, never undone |
 | Agents: administrator steps | L1 | Per step | One-time elevated helper (`--agent-elevated`) after Allow and one UAC prompt per plan; plan over a user-only named pipe with a nonce, checked against the parent process; only allowlisted step kinds (`system.startup_set`, `system.service_control`, `system.service_start_type`, `system.clean`, `system.debloat_apply`, `system.restore_point`) whose handler needs admin for that step, never commands; re-validates, then exits |
 | Disable Defender / security policy | **L2** | — | **Never implemented** |

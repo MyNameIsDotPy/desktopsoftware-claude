@@ -104,18 +104,50 @@ pub mod kinds {
 /// The app passes its data folder; the elevated helper builds the same env
 /// from the same folder (`settings::saved_data_dir`), so a step and its undo
 /// use the same backups wherever they run.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// The app also gives it the power plan pinned on its Power page
+/// ([`with_power_pin`](Self::with_power_pin)), read the way its watchdog
+/// reads it: while a plan is pinned, `system_power_plan_set` refuses (the
+/// watchdog would switch the plan back). The helper has no pin; power plan
+/// steps never run there.
+#[derive(Clone)]
 pub struct SystemChangeEnv {
     /// The app's data folder.
     pub data_dir: PathBuf,
+    /// Reads the pinned power plan, if any.
+    power_pin: Option<PowerPin>,
+}
+
+/// Reads the power plan the app keeps pinned (`None`: no pin).
+pub type PowerPin = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+
+impl std::fmt::Debug for SystemChangeEnv {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SystemChangeEnv")
+            .field("data_dir", &self.data_dir)
+            .field("power_pin", &self.power_pin.is_some())
+            .finish()
+    }
 }
 
 impl SystemChangeEnv {
-    /// The env over the data folder `data_dir`.
+    /// The env over the data folder `data_dir`, without a power plan pin.
     pub fn new(data_dir: impl Into<PathBuf>) -> Self {
         Self {
             data_dir: data_dir.into(),
+            power_pin: None,
         }
+    }
+
+    /// The same env, reading the app's pinned power plan with `pin`.
+    pub fn with_power_pin(mut self, pin: PowerPin) -> Self {
+        self.power_pin = Some(pin);
+        self
+    }
+
+    /// The pinned power plan's GUID, if a plan is pinned in the app.
+    pub fn pinned_power_plan(&self) -> Option<String> {
+        self.power_pin.as_ref().and_then(|pin| pin())
     }
 
     /// The cleaner's quarantine (`<data>/quarantine`), as the Cleaner page uses it.
@@ -353,7 +385,7 @@ pub fn register_changes_with(
     registry.register_tool(Arc::new(ServiceSetTool::new(actions.clone())))?;
     registry.register_tool(Arc::new(CleanTool::new(actions.clone())))?;
     registry.register_tool(Arc::new(DebloatApplyTool::new(actions.clone())))?;
-    registry.register_tool(Arc::new(PowerPlanTool::new(actions.clone())))?;
+    registry.register_tool(Arc::new(PowerPlanTool::new(actions.clone(), env.clone())))?;
     registry.register_tool(Arc::new(RestorePointTool::new()))?;
     registry.register_step(Arc::new(StartupSetHandler::new(actions.clone())))?;
     registry.register_step(Arc::new(ServiceStartTypeHandler::new(
@@ -362,8 +394,11 @@ pub fn register_changes_with(
     )))?;
     registry.register_step(Arc::new(ServiceControlHandler::new(actions.clone())))?;
     registry.register_step(Arc::new(CleanHandler::new(actions.clone(), env.clone())))?;
-    registry.register_step(Arc::new(DebloatApplyHandler::new(actions.clone(), env)))?;
-    registry.register_step(Arc::new(PowerPlanHandler::new(actions.clone())))?;
+    registry.register_step(Arc::new(DebloatApplyHandler::new(
+        actions.clone(),
+        env.clone(),
+    )))?;
+    registry.register_step(Arc::new(PowerPlanHandler::new(actions.clone(), env)))?;
     registry.register_step(Arc::new(RestorePointHandler::new(actions)))?;
     Ok(())
 }
