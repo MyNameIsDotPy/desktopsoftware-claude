@@ -14,7 +14,7 @@ use core_process::processes::ProcessInfo;
 use serde::Serialize;
 
 use super::args::Args;
-use super::format::{bytes, cut, round1};
+use super::format::{LIST_BUDGET, bytes, cut, round1, take_within};
 use super::source::SystemSource;
 use super::{done, read_spec};
 use crate::error::ToolError;
@@ -133,17 +133,17 @@ impl Tool for ProcessesList {
         let mut all = sampler.sample();
         ctx.check_cancelled()?;
         all.sort_by(if sort_by == "cpu" { by_cpu } else { by_memory });
-        let processes: Vec<Process> = all
-            .iter()
-            .take(limit)
-            .map(|process| Process {
+        let processes = take_within(
+            all.iter().map(|process| Process {
                 pid: process.pid,
                 name: cut(&process.name, 120),
                 cpu_percent: round1(process.cpu_percent.clamp(0.0, 100.0)),
                 memory_bytes: process.memory_bytes,
                 critical: process.critical,
-            })
-            .collect();
+            }),
+            limit,
+            LIST_BUDGET,
+        );
         let top: Vec<String> = processes
             .iter()
             .take(3)
@@ -239,10 +239,12 @@ mod tests {
             ..Fake::default()
         };
         assert_eq!(pids(&call(fake(), json!({})).unwrap().data).len(), 25);
-        assert_eq!(
-            pids(&call(fake(), json!({ "limit": 200 })).unwrap().data).len(),
-            200
-        );
+        // The most asked for, but never more than 16 KB.
+        let result = call(fake(), json!({ "limit": 200 })).unwrap();
+        let listed = pids(&result.data).len();
+        assert!((100..=200).contains(&listed), "{listed}");
+        assert!(result.data.to_string().len() < super::super::format::MAX_OUTPUT);
+        assert!(result.summary.starts_with(&format!("Top {listed} of 300")));
         assert!(call(fake(), json!({ "limit": 201 })).is_err());
         assert!(call(fake(), json!({ "sortBy": "disk" })).is_err());
     }

@@ -15,7 +15,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::args::Args;
-use super::format::{cut, plural};
+use super::format::{LIST_BUDGET, cut, plural, take_within};
 use super::source::SystemSource;
 use super::{done, no_args_schema, read_spec};
 use crate::error::ToolError;
@@ -169,11 +169,11 @@ impl Tool for DiskHealthTool {
         let all = self.source.disks_with_health();
         ctx.check_cancelled()?;
         let elevated = self.source.is_elevated();
-        let disks: Vec<Disk> = all
-            .iter()
-            .take(MAX_DISKS)
-            .map(|info| disk(info, elevated))
-            .collect();
+        let disks = take_within(
+            all.iter().map(|info| disk(info, elevated)),
+            MAX_DISKS,
+            LIST_BUDGET,
+        );
         let parts: Vec<String> = disks.iter().take(8).map(describe).collect();
         let summary = if disks.is_empty() {
             "No disks could be listed.".to_owned()
@@ -302,8 +302,10 @@ mod tests {
             ..Fake::default()
         };
         let result = call(fake);
-        assert_eq!(result.data["disks"].as_array().unwrap().len(), MAX_DISKS);
+        let listed = result.data["disks"].as_array().unwrap().len();
+        assert!(listed > 0 && listed <= MAX_DISKS, "{listed}");
         assert_eq!(result.data["truncated"], true);
+        assert!(result.data.to_string().len() < super::super::format::MAX_OUTPUT);
         let result = call(Fake {
             disks: Vec::new(),
             ..Fake::default()

@@ -9,20 +9,20 @@ use core_process::services::{ServiceState, StartType};
 use serde::Serialize;
 
 use super::args::Args;
-use super::format::{cut, plural};
+use super::format::{LIST_BUDGET, cut, plural, take_within};
 use super::source::SystemSource;
 use super::{done, read_spec};
 use crate::error::ToolError;
 use crate::tool::{Tool, ToolCtx, ToolOutcome, ToolSpec};
 
 /// Services listed when `limit` is not given.
-const DEFAULT_LIMIT: usize = 50;
-/// Most services listed.
-const MAX_LIMIT: usize = 500;
+const DEFAULT_LIMIT: usize = 25;
+/// Most services listed (fewer when they don't fit in 16 KB).
+const MAX_LIMIT: usize = 200;
 /// Longest filter accepted.
 const MAX_FILTER: usize = 100;
 /// Longest description kept.
-const MAX_DESCRIPTION: usize = 200;
+const MAX_DESCRIPTION: usize = 120;
 
 /// `system_services_list`.
 pub struct ServicesList {
@@ -39,7 +39,8 @@ impl ServicesList {
                 "Windows services",
                 "Windows services with their state (running, stopped...) and start type \
                  (automatic, manual, disabled...), sorted by display name. `filter` keeps the \
-                 services whose name or display name contains it (any case).",
+                 services whose name or display name contains it (any case). Long lists are \
+                 cut to keep the answer under 16 KB (`truncated`); use `filter` to narrow.",
                 serde_json::json!({
                     "type": "object",
                     "properties": {
@@ -118,10 +119,8 @@ impl Tool for ServicesList {
             .iter()
             .filter(|service| service.state == ServiceState::Running)
             .count();
-        let services: Vec<Service> = matched
-            .iter()
-            .take(limit)
-            .map(|service| Service {
+        let services = take_within(
+            matched.iter().map(|service| Service {
                 // The name is what a later change tool takes; never cut it.
                 name: service.name.clone(),
                 display_name: cut(&service.display_name, 120),
@@ -131,8 +130,10 @@ impl Tool for ServicesList {
                 pid: service.pid,
                 can_stop: service.can_stop,
                 protected: service.protected,
-            })
-            .collect();
+            }),
+            limit,
+            LIST_BUDGET,
+        );
         let what = match &filter {
             Some(filter) => format!(
                 "{} of {} match \"{}\"",
@@ -213,7 +214,7 @@ mod tests {
     fn bad_arguments_are_refused() {
         for args in [
             json!({ "limit": 0 }),
-            json!({ "limit": 501 }),
+            json!({ "limit": 201 }),
             json!({ "filter": "" }),
             json!({ "filter": 3 }),
             json!({ "filter": "x".repeat(101) }),
