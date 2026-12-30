@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ViewId } from '../../types/models';
 import { PLACES } from './places';
 
-const sources = import.meta.glob<string>(['../drivers/*.tsx', '../widgets/*.{ts,tsx}', '../settings/*.tsx', '../displaycolor/*.{ts,tsx}', '../keyboard/*.tsx', '../../keyboard/*.tsx', '../../../../crates/core-drivers/src/components.rs'], {
+const sources = import.meta.glob<string>(['../drivers/*.tsx', '../widgets/*.{ts,tsx}', '../settings/*.tsx', '../displaycolor/*.{ts,tsx}', '../keyboard/*.tsx', '../agents/*.tsx', '../../keyboard/*.tsx', '../../../../crates/core-drivers/src/components.rs'], {
   query: '?raw',
   import: 'default',
   eager: true,
@@ -20,6 +20,7 @@ const FILES: Partial<Record<ViewId, string[]>> = {
   widgetInside: ['features.ts'],
   displayColor: ['controls.ts', 'DisplayColorPage.tsx', 'Presets.tsx', 'Preview.tsx', 'MonitorPicker.tsx'],
   keyboard: ['KeyboardPage.tsx', 'KeyPicker.tsx'],
+  agentsSettings: ['AgentSettingsPage.tsx'],
   settings: ['SettingsPage.tsx'],
 };
 

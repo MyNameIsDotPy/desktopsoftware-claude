@@ -85,6 +85,13 @@ const KEYS: Place[] = on('keyboard', [
   ['Press a key to add it', 'add remove keys keyboard layout wasd arrows numpad'],
 ]);
 
+/** Options of the agents. */
+const AGENTS: Place[] = on('agentsSettings', [
+  ['Folders', 'agents ai allowed folders roots read write access add remove downloads desktop documents repos'],
+  ['MCP server', 'agents port on off restart claude code opencode terminal'],
+  ['Connection', 'agents token url address copy rotate connect mcp'],
+]);
+
 /** Options of the app itself. */
 const SETTINGS: Place[] = on('settings', [
   ['Color mode', 'dark light theme appearance'],
@@ -103,4 +110,4 @@ const SETTINGS: Place[] = on('settings', [
   ['Credits', 'fursonek smooth raphire thanks license'],
 ]);
 
-export const PLACES: Place[] = [...DRIVERS, ...COMPONENTS, ...WIDGETS, ...COLOURS, ...KEYS, ...SETTINGS];
+export const PLACES: Place[] = [...DRIVERS, ...COMPONENTS, ...WIDGETS, ...COLOURS, ...KEYS, ...AGENTS, ...SETTINGS];

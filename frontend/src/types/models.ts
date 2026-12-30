@@ -90,4 +90,9 @@ export type ViewId =
   | 'widgetDesktop'
   | 'widgetNotch'
   | 'widgetInside'
+  | 'agentsPending'
+  | 'agentsChat'
+  | 'agentsHistory'
+  | 'agentsTasks'
+  | 'agentsSettings'
   | 'settings';

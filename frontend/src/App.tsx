@@ -5,6 +5,7 @@ import { TitleBar } from './components/app-shell/TitleBar';
 import { BootLoader } from './components/feedback/BootLoader';
 import { CommandPalette } from './components/search/CommandPalette';
 import { Toaster } from './components/notifications/Toaster';
+import { ApprovalHost } from './components/agents/ApprovalDialog';
 import { ChangeReview } from './components/changes/ChangeReview';
 import { ComingSoon } from './components/app-shell/ComingSoon';
 import { DriverPreviewNotice } from './components/drivers/DriverPreviewNotice';
@@ -208,6 +209,7 @@ export function App() {
         <CommandPalette open={searchOpen} onClose={() => setSearchOpen(false)} />
         <Toaster />
         <ChangeReview />
+        <ApprovalHost />
         <UpdatePrompt />
         <WhatsNew version={ready.version} />
         <WidgetsAreOn />

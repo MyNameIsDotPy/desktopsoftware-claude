@@ -31,7 +31,7 @@ const LEAST_SCORE = 28;
 
 /** Where a page is, by the sidebar people know it from. */
 function placeOf(route: RouteDef): string {
-  const section = { drivers: 'Driver Booster', widgets: 'Widgets', utility: GROUP_LABEL[route.group], shared: 'App' }[route.mode];
+  const section = { drivers: 'Driver Booster', widgets: 'Widgets', agents: 'Agents', utility: GROUP_LABEL[route.group], shared: 'App' }[route.mode];
   return `${section} / ${route.label}`;
 }
 

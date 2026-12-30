@@ -37,7 +37,7 @@ describe('uiStore navigation history', () => {
 
 describe('uiStore modes', () => {
   beforeEach(() => {
-    useUiStore.setState({ view: 'dashboard', mode: 'utility', lastView: { utility: 'dashboard', drivers: 'driverScan', widgets: 'widgets' }, back: [], forward: [] });
+    useUiStore.setState({ view: 'dashboard', mode: 'utility', lastView: { utility: 'dashboard', drivers: 'driverScan', widgets: 'widgets', agents: 'agentsPending' }, back: [], forward: [] });
   });
 
   it('switches sidebars and remembers the last page of each mode', () => {
