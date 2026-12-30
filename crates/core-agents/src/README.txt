@@ -14,3 +14,5 @@ parallel without editing a shared enum:
   registry.rs     ToolRegistry: tools and step handlers, checked calls
   policy.rs       PathPolicy, Root, Access, PolicyError (stub until T1.2:
                   every check fails closed)
+  store/          AgentStore: SQLite runs, messages, tool calls, plans,
+                  journal and saved tasks (see store/README.txt)
