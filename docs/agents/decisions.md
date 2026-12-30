@@ -28,6 +28,10 @@ Every request needs `Authorization: Bearer <token>`. A request that carries an
 `Origin` header is refused unless it is `http://127.0.0.1:<port>` or
 `http://localhost:<port>` (browsers), and the `Host` must be
 `127.0.0.1:<port>` or `localhost:<port>` (DNS rebinding).
+**As built (T1.9):** `rmcp` 3.17 in session mode. The only HTTP surface is
+POST, GET and DELETE on `/mcp`. Revoking a token also cancels that token's
+calls in flight. `plan_status` and `history_recent` show only the caller's own
+plans.
 **Consequences.** New dependencies `rmcp`, `axum`, `tokio` (the version Tauri
 uses). If `rmcp`'s server does not fit, the fallback is JSON-RPC by hand on
 axum, behind the same `core_agents::mcp` interface (decided in T1.9).
@@ -51,6 +55,17 @@ fingerprint (exists, size, mtime) taken at planning time. A mismatch stops
 the plan with "changed since you approved it". Plans expire after 24 h in
 Pending.
 **Consequences.** No partial surprises; the agent may re-plan.
+
+## ADR-005a Tool results stay small; a Change tool may have nothing to do
+
+Every tool result an agent sees stays under 16 KB (ADR-015). Lists are cut at
+their limit and at about 12 KB, and say `truncated`. `projects_run_check`
+gives the agent the last 8 KB of each output stream. The full output, up to
+64 KB per stream, is kept in the store for the History page.
+
+A Change tool that finds nothing to change returns a normal Read-style result
+("Nothing to sort in Downloads") instead of an error. Planning never changes
+anything, so this doesn't open a way around approval.
 
 ## ADR-005 Waiting for approval: block with progress, else queue
 
@@ -159,6 +174,17 @@ Added after review of T1.2:
   `subst` and mapped network drives fail that check and can't be roots.
   Listing an online-only OneDrive folder may make OneDrive fetch the folder
   listing. That is metadata, so it is allowed.
+
+**Moving whole folders** (product decision, after T1.5): a folder that
+contains `.git`, `.env*` files or links may be moved or renamed whole, on the
+same drive, after approval, and the move is undoable. A folder that contains
+an always-denied config location (`.ssh`, `AppData`, `.claude`, browser
+profiles, password files…) is never moved whole. Agents are never allowed to
+read what's inside a denied location in either case.
+
+**OneDrive boundary:** "inside OneDrive" means under a registered OneDrive
+folder (`HKCU\Software\Microsoft\OneDrive\Accounts\*\UserFolder`). An item
+there may not be moved out of it.
 
 ## ADR-009 Undo journal, manifest first
 
