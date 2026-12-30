@@ -32,6 +32,26 @@ sysinfo = "0.40"
 thiserror.workspace = true
 # Random plan and run ids (v4). Already in the dependency tree through Tauri.
 uuid = { version = "1", features = ["v4"] }
+# The MCP server (T1.9): the official Rust SDK, Apache-2.0, Streamable HTTP
+# server transport only (no client, no macros, no auth/OAuth).
+rmcp = { version = "3.17", default-features = false, features = ["server", "transport-streamable-http-server"] }
+# The HTTP listener for the MCP server (MIT); minimal features.
+axum = { version = "0.8", default-features = false, features = ["tokio", "http1"] }
+# The 1 MB request body limit (MIT); already in the tree through Tauri.
+tower-http = { version = "0.6", default-features = false, features = ["limit"] }
+# Async runtime for the server; the version Tauri already uses.
+tokio = { version = "1.54", features = ["rt-multi-thread", "net", "sync", "time", "macros"] }
+# CancellationToken, the type rmcp's request context uses.
+tokio-util = "0.7"
+# Body streams for the disconnect guard.
+futures = "0.3"
+# Constant-time token comparison (BSD-3-Clause).
+subtle = "2.6"
+
+[dev-dependencies]
+# HTTP client for the MCP server's integration tests (plain HTTP on
+# loopback, so no TLS backend); the version the other crates use.
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }
 
 [target.'cfg(windows)'.dependencies]
 # Known Folder paths, long/short names, attributes and final paths for the
