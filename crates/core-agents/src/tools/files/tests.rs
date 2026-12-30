@@ -951,6 +951,89 @@ fn a_folder_with_a_denied_location_inside_never_moves_whole() {
 }
 
 #[test]
+fn whole_folder_scan_limit_is_100000_entries() {
+    assert_eq!(plan::MAX_FOLDER_ENTRIES, 100_000);
+    assert_eq!(plan::thousands(100_000), "100,000");
+    assert_eq!(plan::thousands(999), "999");
+    assert_eq!(plan::thousands(1_234_567), "1,234,567");
+}
+
+#[test]
+fn whole_folder_scan_refuses_above_the_limit() {
+    let root = TempRoot::new("whole-limit");
+    // Six entries in all: sub, sub\a, sub\b, c, d, e.
+    for rest in [r"big\sub\a", r"big\sub\b", r"big\c", r"big\d", r"big\e"] {
+        root.file(rest, b"x");
+    }
+    let big = root.join("big");
+    let ctx = rw(&root);
+
+    plan::check_folder_movable_within(&ctx, &big, 6).unwrap();
+    plan::check_folder_contents_within(&ctx, &big, 6).unwrap();
+
+    let err = plan::check_folder_movable_within(&ctx, &big, 5).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "{} holds more than 5 items, too many to check; move smaller parts of it.",
+            big.display()
+        )
+    );
+    let err = plan::check_folder_contents_within(&ctx, &big, 5).unwrap_err();
+    assert!(
+        err.to_string().ends_with(
+            "holds more than 5 items, too many to check; move or recycle smaller parts of it."
+        ),
+        "{err}"
+    );
+    assert!(big.join(r"sub\a").exists());
+}
+
+#[test]
+fn whole_folder_scan_honours_cancellation() {
+    let root = TempRoot::new("whole-cancel");
+    for i in 0..20 {
+        root.file(&format!(r"flat\f{i}.txt"), b"x");
+    }
+    let flat = root.join("flat");
+
+    // Cancelled before the scan: nothing is listed.
+    let ctx = rw(&root);
+    ctx.cancel.store(true, Ordering::Relaxed);
+    assert_eq!(
+        plan::check_folder_movable(&ctx, &flat),
+        Err(ToolError::Cancelled)
+    );
+    assert_eq!(
+        plan::check_folder_contents(&ctx, &flat),
+        Err(ToolError::Cancelled)
+    );
+    let r = registry();
+    let err = call(
+        &r,
+        &ctx,
+        "files_rename",
+        json!({ "path": flat, "newName": "flat-x" }),
+    )
+    .unwrap_err();
+    assert_eq!(err, ToolError::Cancelled);
+
+    // Cancelled in the middle of one large folder: the scan stops at the
+    // next entry, not at the end of the folder.
+    let ctx = rw(&root);
+    let mut visited = 0;
+    let result = plan::walk_folder(&ctx, &flat, 1000, "x", |_, _| {
+        visited += 1;
+        if visited == 3 {
+            ctx.cancel.store(true, Ordering::Relaxed);
+        }
+        Ok(None)
+    });
+    assert_eq!(result, Err(ToolError::Cancelled));
+    assert_eq!(visited, 3);
+}
+
+#[test]
 fn moving_a_folder_back_refuses_a_denied_location_added_since() {
     let root = TempRoot::new("whole-undo");
     let repo = fixture_repo(&root, "repo");
