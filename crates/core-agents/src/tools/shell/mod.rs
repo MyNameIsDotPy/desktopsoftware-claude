@@ -36,7 +36,7 @@ pub use process::{LiveShell, ShellOutput, ShellRunner, ShellSpec};
 use crate::error::ToolError;
 use crate::plan::{PlanDraft, Step, Undoable};
 use crate::registry::{RegistryError, ToolRegistry};
-use crate::step::StepHandler;
+use crate::step::{CommandView, StepHandler};
 use crate::tool::{Risk, Tier, Tool, ToolCtx, ToolOutcome, ToolSpec};
 use crate::tools::output::{KEPT_STREAM_MAX, agent_view};
 
@@ -339,6 +339,18 @@ impl StepHandler for RunCommandHandler {
 
     fn undo(&self, _ctx: &ToolCtx, _step: &Step, _journal: &Value) -> Result<(), ToolError> {
         Err(ToolError::Failed("A command cannot be undone.".to_owned()))
+    }
+
+    /// The approved text exactly as `run` runs it (the string
+    /// `script::stdin_line` rebuilds character for character), and the
+    /// working folder. Never shortened or reformatted, unlike
+    /// [`shown`] in the step's sentence.
+    fn command_text(&self, step: &Step) -> Option<CommandView> {
+        let params: Params = serde_json::from_value(step.params.clone()).ok()?;
+        Some(CommandView {
+            text: params.command,
+            cwd: params.cwd.display().to_string(),
+        })
     }
 
     /// The last 8 KB of each stream, without the command text the agent

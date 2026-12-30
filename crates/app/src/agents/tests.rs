@@ -142,9 +142,13 @@ fn plan_view_has_what_the_dialog_shows() {
     let plan = pending_plan(&f.store);
     let record = f.agents.plan(&plan.id).unwrap();
     let reports = f.agents.engine().executor().step_reports(&record).unwrap();
-    let view = PlanView::of(&record, &reports);
+    let view = super::ipc::view_of(&f.agents, &record, &reports);
     let json = serde_json::to_value(&view).unwrap();
     assert_eq!(json["planId"], plan.id.as_str());
+    // The fixture registers no tools: an unknown tool counts as a command.
+    assert_eq!(json["tier"], "command");
+    // Stored straight into the store: nobody waits for it.
+    assert_eq!(json["interactive"], false);
     assert_eq!(json["state"], "pending");
     assert_eq!(json["actor"], "mcp:mcp");
     assert_eq!(json["source"], json!({"kind": "external", "client": "mcp"}));
@@ -162,6 +166,7 @@ fn plan_view_has_what_the_dialog_shows() {
             "undoable": true,
             "status": "notRun",
             "error": null,
+            "command": null,
         })
     );
     // No raw arguments or step parameters.
@@ -263,4 +268,82 @@ fn the_registry_has_the_app_tools() {
     ] {
         assert!(names.iter().any(|n| n == name), "{name} in {names:?}");
     }
+}
+
+/// A record of `plan` as pending, without a store.
+fn pending_record(plan: Plan) -> core_agents::store::PlanRecord {
+    core_agents::store::PlanRecord {
+        plan,
+        state: PlanState::Pending,
+        updated_ms: 0,
+        decided_ms: None,
+        decided_by: None,
+        result: None,
+        error: None,
+    }
+}
+
+#[test]
+fn a_tool_the_app_no_longer_has_counts_as_a_command() {
+    let view = PlanView::of(&pending_record(plan()), &[], &ToolRegistry::new(), true);
+    assert_eq!(view.tier, core_agents::Tier::Command);
+    assert!(view.interactive);
+    assert!(view.steps.iter().all(|s| s.command.is_none()));
+    // With the app's tools, `files_move` is a change and its steps run no
+    // command.
+    let store = Arc::new(AgentStore::open_in_memory().unwrap());
+    let registry = registry(store).unwrap();
+    let view = PlanView::of(&pending_record(plan()), &[], &registry, false);
+    assert_eq!(view.tier, core_agents::Tier::Change);
+    assert!(view.steps.iter().all(|s| s.command.is_none()));
+}
+
+#[test]
+fn a_project_check_shows_its_exact_command() {
+    let dir = std::env::temp_dir().join(format!("app-agents-check-{}", std::process::id()));
+    let step = Step {
+        index: 0,
+        kind: "projects.run_check".into(),
+        params: json!({
+            "path": dir,
+            "program": "cargo",
+            "args": ["test", "--workspace"],
+            "commandLine": "cargo test --workspace",
+            "timeoutSecs": 600,
+        }),
+        describe: "Run `cargo test --workspace`.".into(),
+        risk: core_agents::Risk::High,
+        undoable: false,
+    };
+    let draft = core_agents::PlanDraft {
+        summary: "Run the tests".into(),
+        steps: vec![step],
+        fingerprints: vec![],
+        needs_admin: false,
+        undoable: core_agents::Undoable::No,
+    };
+    let plan = Plan::new(
+        draft,
+        core_agents::Source::External {
+            client: "mcp".into(),
+        },
+        "projects_run_check",
+        json!({}),
+        1_000,
+    )
+    .unwrap();
+    let store = Arc::new(AgentStore::open_in_memory().unwrap());
+    let registry = registry(store).unwrap();
+    let view = PlanView::of(&pending_record(plan), &[], &registry, false);
+    assert_eq!(view.tier, core_agents::Tier::Command);
+    let command = view.steps[0].command.as_ref().unwrap();
+    assert_eq!(command.text, "cargo test --workspace");
+    assert_eq!(command.cwd, dir.display().to_string());
+    let json = serde_json::to_value(&view).unwrap();
+    assert_eq!(json["tier"], "command");
+    assert_eq!(json["interactive"], false);
+    assert_eq!(
+        json["steps"][0]["command"]["text"],
+        "cargo test --workspace"
+    );
 }

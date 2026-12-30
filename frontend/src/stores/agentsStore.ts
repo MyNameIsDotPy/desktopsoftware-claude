@@ -61,13 +61,6 @@ export const useAgentsStore = create<AgentsState>((set) => ({
   closeDialog: () => set({ dialogPlanId: null }),
 }));
 
-/** Whether a plan's agent waits for the answer (only then may the dialog pop up). */
-export function asksInteractively(actor: string): boolean {
-  // MCP clients wait for the decision. Runs started by the app may be
-  // background runs, whose plans only queue (security.md, approval fatigue).
-  return actor.startsWith('mcp:');
-}
-
 /** Whether the user is looking at the app now. */
 export function windowInFront(): boolean {
   return document.visibilityState === 'visible' && document.hasFocus();
@@ -95,7 +88,9 @@ export function startAgentsEvents(): Promise<() => void> {
   started = Promise.all([
     onBackendEvent<PlanSubmittedEvent>(AGENTS_PLAN_SUBMITTED, (event) => {
       refresh();
-      if (asksInteractively(event.actor) && windowInFront() && store().dialogPlanId === null && !shown.has(event.planId)) {
+      // Only an agent that waits for the answer pops the dialog up; queued,
+      // background plans wait in Pending (security.md, approval fatigue).
+      if (event.interactive && windowInFront() && store().dialogPlanId === null && !shown.has(event.planId)) {
         shown.add(event.planId);
         store().openDialog(event.planId);
       }

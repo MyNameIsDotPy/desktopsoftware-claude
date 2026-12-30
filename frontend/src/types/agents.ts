@@ -19,11 +19,27 @@ export interface StepView {
   undoable: boolean;
   status: StepStatus;
   error: string | null;
+  /** For a step that runs a command: the exact text that runs and its folder. Show verbatim. */
+  command: CommandView | null;
+}
+
+/** A tool's tier, from its spec. An unknown tool comes as 'command'. */
+export type Tier = 'read' | 'change' | 'command';
+
+export interface CommandView {
+  /** The exact command line; never reformat it. */
+  text: string;
+  /** The folder it runs in. */
+  cwd: string;
 }
 
 export interface PlanView {
   planId: string;
   tool: string;
+  /** Decides the command confirmation: shown iff 'command'. */
+  tier: Tier;
+  /** An agent's call is blocked waiting for this answer (false for queued, background plans). */
+  interactive: boolean;
   summary: string;
   source: PlanSource;
   actor: string;
@@ -122,6 +138,8 @@ export interface PlanSubmittedEvent {
   risk: Risk;
   createdMs: number;
   expiresMs: number;
+  /** An agent's call waits for the answer: the dialog may open at once. */
+  interactive: boolean;
 }
 
 /** Payload of agents://plan-decided and agents://plan-finished. */

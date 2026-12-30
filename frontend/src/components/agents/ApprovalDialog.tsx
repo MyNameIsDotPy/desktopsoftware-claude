@@ -8,15 +8,15 @@ import { Button } from '../ui/Button';
 import { Badge } from '../ui/Display';
 import { Dialog } from '../ui/Dialog';
 import { PlanSteps, RiskBadge, StatusBadge } from './PlanSteps';
-import { actorName, clock, commandText, isCommandPlan, isCommandStep } from './words';
+import { actorName, clock, isCommandPlan } from './words';
 
 type Stage = 'review' | 'confirmCommand' | 'outcome';
 
 /**
  * The user's decision about one plan: who asks, what every step does and
  * how risky it is. Deny has the first focus. Closing (Escape) decides
- * nothing: the plan stays in Pending. A plan that runs a command asks a
- * second time, showing the exact command. Allow sends the plan's hash
+ * nothing: the plan stays in Pending. A plan of a Command-tier tool (the
+ * backend says so, never guessed) asks a second time, showing every step's exact command text verbatim. Allow sends the plan's hash
  * exactly as it was received, so a changed plan is refused (ADR-004).
  */
 export function ApprovalDialog({ planId, onClose }: { planId: string | null; onClose: () => void }) {
@@ -98,7 +98,9 @@ export function ApprovalDialog({ planId, onClose }: { planId: string | null; onC
   const who = plan ? actorName(plan.actor) : '';
 
   if (stage === 'confirmCommand' && plan) {
-    const commands = plan.steps.filter((step) => isCommandStep(plan, step));
+    // Every step of a command plan, each with its exact command text. A
+    // step the backend gave no text for can't be confirmed, so Run is off.
+    const missing = plan.steps.some((step) => step.command === null);
     return (
       <Dialog
         open={planId !== null}
@@ -113,22 +115,37 @@ export function ApprovalDialog({ planId, onClose }: { planId: string | null; onC
             <Button ref={backRef} variant="ghost" onClick={() => setStage('review')} disabled={busy}>
               Back
             </Button>
-            <Button variant="danger" icon={Terminal} loading={busy} onClick={() => void approve()}>
+            <Button variant="danger" icon={Terminal} loading={busy} disabled={missing} onClick={() => void approve()}>
               {plan.needsAdmin ? 'Run it (admin prompt)' : 'Run it'}
             </Button>
           </>
         }
       >
         <ul className="flex flex-col gap-2" aria-label="Commands">
-          {commands.map((step) => (
+          {plan.steps.map((step) => (
             <li key={step.index}>
-              <pre
-                className="overflow-x-auto whitespace-pre-wrap break-all rounded-[12px] px-3 py-2 font-mono text-[12.5px] text-text"
-                style={{ background: 'var(--surface-sunken)', boxShadow: 'inset 3px 0 0 var(--bad)' }}
-              >
-                {commandText(step)}
-              </pre>
-              <p className="mt-1 text-[11.5px] text-muted">{step.describe}</p>
+              {step.command ? (
+                <>
+                  <pre
+                    className="overflow-x-auto whitespace-pre-wrap break-all rounded-[12px] px-3 py-2 font-mono text-[12.5px] text-text"
+                    style={{ background: 'var(--surface-sunken)', boxShadow: 'inset 3px 0 0 var(--bad)' }}
+                  >
+                    {step.command.text}
+                  </pre>
+                  <p className="mt-1 text-[11.5px] text-muted">
+                    In <span className="font-mono">{step.command.cwd}</span>. {step.describe}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="rounded-[12px] px-3 py-2 text-[12.5px] text-text" style={{ background: 'var(--surface-sunken)', boxShadow: 'inset 3px 0 0 var(--bad)' }}>
+                    {step.describe}
+                  </p>
+                  <p className="mt-1 text-[11.5px] font-medium" style={{ color: 'var(--bad)' }}>
+                    The app can’t show the exact command of this step, so it can’t be run from here.
+                  </p>
+                </>
+              )}
             </li>
           ))}
         </ul>

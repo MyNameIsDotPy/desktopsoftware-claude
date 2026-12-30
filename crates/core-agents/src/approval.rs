@@ -201,7 +201,8 @@ impl ApprovalQueue {
             self.waiters().remove(&plan_id);
             return Err(err.into());
         }
-        self.events.plan_submitted(&plan);
+        self.events
+            .plan_submitted(&plan, matches!(mode, WaitMode::Interactive { .. }));
         let wait = match mode {
             WaitMode::Queue => return Ok(Submission::Queued { plan_id }),
             WaitMode::Interactive { wait } => wait,
@@ -256,6 +257,14 @@ impl ApprovalQueue {
                 .wait_timeout(waiters, nap)
                 .unwrap_or_else(|p| p.into_inner());
         }
+    }
+
+    /// Whether an agent's call is blocked waiting for the user's answer on
+    /// `plan_id` right now (an interactive submission whose wait has not
+    /// passed). False for queued plans, and once the wait passed or the
+    /// plan was decided.
+    pub fn is_interactive(&self, plan_id: &PlanId) -> bool {
+        matches!(self.waiters().get(plan_id), Some(None))
     }
 
     /// Hands `decision` to the call waiting for `plan_id`, if any.

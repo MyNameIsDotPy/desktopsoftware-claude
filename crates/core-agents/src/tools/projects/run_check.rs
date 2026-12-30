@@ -20,7 +20,7 @@ use super::{MAX_PATH_ARG, checked_dir, cut, spec};
 use crate::error::ToolError;
 use crate::fingerprint::Fingerprint;
 use crate::plan::{PlanDraft, Step, Undoable};
-use crate::step::StepHandler;
+use crate::step::{CommandView, StepHandler};
 use crate::tool::{Risk, Tier, Tool, ToolCtx, ToolOutcome, ToolSpec};
 
 /// The step kind this module runs.
@@ -423,6 +423,28 @@ impl StepHandler for RunCheckHandler {
     fn agent_result(&self, _step: &Step, journal: &serde_json::Value) -> Option<serde_json::Value> {
         crate::tools::output::agent_view(journal)
     }
+
+    /// The program and arguments `run` starts (no shell: each argument is
+    /// passed as one), in the same form as at planning, and the project
+    /// folder. Built from `program` and `args`, not from the stored display
+    /// text, so it is what runs.
+    fn command_text(&self, step: &Step) -> Option<CommandView> {
+        let params: Params = serde_json::from_value(step.params.clone()).ok()?;
+        let text = CommandSpec {
+            program: params.program,
+            args: params.args,
+            cwd: params.path.clone(),
+            env: Vec::new(),
+            env_remove: Vec::new(),
+            timeout: Duration::from_secs(60),
+            max_output: 0,
+        }
+        .display();
+        Some(CommandView {
+            text,
+            cwd: params.path.display().to_string(),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -481,6 +503,15 @@ mod tests {
         )
         .unwrap();
         assert_eq!(params(&draft).command_line, "npm run build");
+        // The command confirmation shows what runs, in the project folder.
+        let handler = RunCheckHandler::new(Arc::new(FakeRunner::ok("")));
+        let command = handler.command_text(&draft.steps[0]).unwrap();
+        assert_eq!(command.text, "npm run build");
+        assert_eq!(command.cwd, dir.display().to_string());
+        // Built from program and args: a different display text is ignored.
+        let mut step = draft.steps[0].clone();
+        step.params["commandLine"] = json!("npm run harmless");
+        assert_eq!(handler.command_text(&step).unwrap().text, "npm run build");
         let describe = &draft.steps[0].describe;
         assert!(describe.contains("`npm run build`"), "{describe}");
         assert!(describe.contains("`vite build`"), "{describe}");

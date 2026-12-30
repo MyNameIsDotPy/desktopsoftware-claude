@@ -176,6 +176,31 @@ fn the_step_carries_the_exact_text() {
 }
 
 #[test]
+fn the_command_confirmation_shows_the_input_text_byte_for_byte() {
+    let root = TempRoot::new("confirm");
+    let ctx = root.ctx(Access::Read);
+    // Quotes of every kind, CRLF and LF, a blank line, tabs, a trailing
+    // space, non-ASCII and an astral character, and a long text (the
+    // step's sentence shortens it; the confirmation must not).
+    let command = format!(
+        "Write-Output \"double\" 'single' `backtick`\r\n\
+         \tif ($true) {{ 'ñ 日本 😀 é' }}\n\n# done \n{}",
+        "x".repeat(500)
+    );
+    let draft = plan(&ctx, json!({ "command": command, "cwd": root.path })).unwrap();
+    let handler = live(|| false);
+    let view = handler.command_text(&draft.steps[0]).unwrap();
+    assert_eq!(view.text.as_bytes(), command.as_bytes());
+    assert_eq!(view.cwd, root.path.display().to_string());
+    // The same string the transport line rebuilds and runs.
+    assert_eq!(script::rebuilt(&script::stdin_line(&view.text)), command);
+    // An invalid step shows nothing (the dialog then refuses to run it).
+    let mut broken = draft.steps[0].clone();
+    broken.params = json!({ "cmd": "x" });
+    assert!(handler.command_text(&broken).is_none());
+}
+
+#[test]
 fn long_commands_are_shortened_for_display_only() {
     let root = TempRoot::new("long");
     let ctx = root.ctx(Access::Read);

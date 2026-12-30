@@ -17,8 +17,8 @@ vi.mock('../lib/events', async (original) => ({
 
 const call = vi.mocked(invoke);
 const emit = (event: string, payload: unknown) => handlers.get(event)?.(payload);
-const submitted = (actor: string, planId = '00000000-0000-4000-8000-000000000009') => ({
-  planId, tool: 'files_sort', summary: 'Sort', actor, stepCount: 1, needsAdmin: false, risk: 'medium', createdMs: 1, expiresMs: 2,
+const submitted = (actor: string, interactive: boolean, planId = '00000000-0000-4000-8000-000000000009') => ({
+  planId, tool: 'files_sort', summary: 'Sort', actor, stepCount: 1, needsAdmin: false, risk: 'medium', createdMs: 1, expiresMs: 2, interactive,
 });
 const status = { available: true, error: null, enabled: true, server: { enabled: true, running: true, port: 47615, url: 'http://127.0.0.1:47615/mcp', error: null }, url: null, roots: [], skippedRoots: [], pendingCount: 1 };
 
@@ -43,7 +43,7 @@ describe('agentsStore', () => {
 
   it('refreshes and opens the dialog for an interactive plan while the window is in front', async () => {
     await startAgentsEvents();
-    emit(AGENTS_PLAN_SUBMITTED, submitted('mcp:claude-code'));
+    emit(AGENTS_PLAN_SUBMITTED, submitted('mcp:claude-code', true));
     expect(useAgentsStore.getState().dialogPlanId).toBe('00000000-0000-4000-8000-000000000009');
     await vi.waitFor(() => expect(useAgentsStore.getState().status).toEqual(status));
     expect(call).toHaveBeenCalledWith('agents_pending');
@@ -51,13 +51,23 @@ describe('agentsStore', () => {
 
   it('keeps background plans and plans in a hidden window in Pending only', async () => {
     await startAgentsEvents();
-    emit(AGENTS_PLAN_SUBMITTED, submitted('agent:ollama:run', '00000000-0000-4000-8000-000000000010'));
+    emit(AGENTS_PLAN_SUBMITTED, submitted('agent:ollama:run', false, '00000000-0000-4000-8000-000000000010'));
     expect(useAgentsStore.getState().dialogPlanId).toBeNull();
     vi.mocked(document.hasFocus).mockReturnValue(false);
     expect(windowInFront()).toBe(false);
-    emit(AGENTS_PLAN_SUBMITTED, submitted('mcp:opencode', '00000000-0000-4000-8000-000000000011'));
+    emit(AGENTS_PLAN_SUBMITTED, submitted('mcp:opencode', true, '00000000-0000-4000-8000-000000000011'));
     expect(useAgentsStore.getState().dialogPlanId).toBeNull();
     expect(call).toHaveBeenCalledWith('agents_pending');
+  });
+
+  it('decides by interactive alone, never by who asks', async () => {
+    await startAgentsEvents();
+    // A queued plan from an MCP client stays in Pending.
+    emit(AGENTS_PLAN_SUBMITTED, submitted('mcp:claude-code', false, '00000000-0000-4000-8000-000000000012'));
+    expect(useAgentsStore.getState().dialogPlanId).toBeNull();
+    // A run started by the app that waits for the answer pops up.
+    emit(AGENTS_PLAN_SUBMITTED, submitted('agent:claude-code:run', true, '00000000-0000-4000-8000-000000000013'));
+    expect(useAgentsStore.getState().dialogPlanId).toBe('00000000-0000-4000-8000-000000000013');
   });
 
   it('refreshes on a decision and follows the server', async () => {

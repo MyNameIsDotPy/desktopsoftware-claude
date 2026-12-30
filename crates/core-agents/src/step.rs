@@ -51,6 +51,25 @@ pub trait StepHandler: Send + Sync {
     ) -> Option<serde_json::Value> {
         None
     }
+
+    /// For a step that runs a command: the exact command text that
+    /// [`run`](Self::run) will start and its working folder, derived from
+    /// the same parameters `run` uses. The approval dialog shows it verbatim
+    /// in its command confirmation. `None` (the default) for every step
+    /// that runs no command.
+    fn command_text(&self, _step: &Step) -> Option<CommandView> {
+        None
+    }
+}
+
+/// The command a step runs, as the user confirms it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandView {
+    /// The exact command line.
+    pub text: String,
+    /// The folder it runs in.
+    pub cwd: String,
 }
 
 /// Whether `kind` is a valid step kind: lower-case ASCII letters, digits and

@@ -63,12 +63,17 @@ pub struct PlanSubmitted {
     pub risk: Risk,
     pub created_ms: i64,
     pub expires_ms: i64,
+    /// An agent's call is blocked waiting for the answer (the dialog opens
+    /// at once); false for queued and background plans (they wait in
+    /// Pending).
+    pub interactive: bool,
 }
 
 impl PlanSubmitted {
     /// The payload for `plan`.
-    pub fn of(plan: &Plan) -> Self {
+    pub fn of(plan: &Plan, interactive: bool) -> Self {
         Self {
+            interactive,
             plan_id: plan.id.clone(),
             tool: plan.tool.clone(),
             summary: plan.summary.clone(),
@@ -192,8 +197,12 @@ impl Emit for tauri::AppHandle {
 pub struct AppEvents<E: Emit>(pub E);
 
 impl<E: Emit> EngineEvents for AppEvents<E> {
-    fn plan_submitted(&self, plan: &Plan) {
-        send(&self.0, PLAN_SUBMITTED, &PlanSubmitted::of(plan));
+    fn plan_submitted(&self, plan: &Plan, interactive: bool) {
+        send(
+            &self.0,
+            PLAN_SUBMITTED,
+            &PlanSubmitted::of(plan, interactive),
+        );
         if self.0.should_notify() {
             self.0.notify(NOTIFY_TITLE, &notify_body(&plan.summary));
         }
@@ -320,7 +329,7 @@ pub(crate) mod tests {
     #[test]
     fn plan_submitted_has_ids_and_summary_only() {
         let plan = plan();
-        let value = serde_json::to_value(PlanSubmitted::of(&plan)).unwrap();
+        let value = serde_json::to_value(PlanSubmitted::of(&plan, true)).unwrap();
         assert_eq!(
             value,
             json!({
@@ -333,6 +342,7 @@ pub(crate) mod tests {
                 "risk": "medium",
                 "createdMs": 1000,
                 "expiresMs": plan.expires_ms,
+                "interactive": true,
             })
         );
         assert!(!value.to_string().contains("secret-path"));
@@ -344,7 +354,7 @@ pub(crate) mod tests {
         let events = AppEvents(recorder);
         let plan = plan();
         let id = plan.id.clone();
-        events.plan_submitted(&plan);
+        events.plan_submitted(&plan, true);
         events.plan_decided(&id, PlanState::Approved);
         events.step_started(&id, 0);
         events.step_finished(&id, 0, Some("It changed."));
@@ -384,7 +394,7 @@ pub(crate) mod tests {
         let recorder = Recorder::default();
         recorder.background.store(true, Ordering::SeqCst);
         let events = AppEvents(recorder);
-        events.plan_submitted(&plan());
+        events.plan_submitted(&plan(), false);
         let notes = events.0.notes.lock().unwrap().clone();
         assert_eq!(
             notes,
