@@ -6,6 +6,42 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Agents.** A fourth section next to Utility, Driver Booster and Widgets, where AI
+  agents such as Claude Code and OpenCode look after your PC with the app's own tools.
+  They look freely, but nothing changes until you press Allow: a dialog shows who asks
+  and every step, how risky it is and whether it can be undone, with Deny ready under
+  your finger. Plans you don't decide at once wait in Pending for a day. History shows
+  what agents did, with Undo for a whole plan or a single step.
+- **Folders you choose.** Agents see only Downloads, Desktop and Documents at first, and
+  whatever you add, each for reading only or also for changes. Keys, passwords, browser
+  data and the settings of AI tools stay closed even inside them, and OneDrive files are
+  never downloaded for an agent.
+- **One click to connect.** Agent settings adds the app's tools to Claude Code or
+  OpenCode, each with a key of its own that stops working when you disconnect it. Only
+  OpenCode's own entry in its config is changed, and the original is kept once. Any
+  other MCP program on this PC can use the address and key from the same page.
+- **Tools for files, projects and the system.** Agents list, search and read files, find
+  the biggest ones and duplicates; make folders, move, rename and sort, never
+  overwriting anything, and send files only to the Recycle Bin. They see the state of
+  your code projects and newer versions of their packages, run a project's own check,
+  and read the system: startup, services, processes, the cleaner, debloat and disk
+  health.
+- **Commands, word for word.** An agent may ask to run one PowerShell command in an
+  allowed folder. You see the exact text twice before it runs; it never runs as
+  administrator, has a time limit and can't be undone, which the dialog says.
+- **Administrator steps in a helper of their own.** A plan that needs administrator
+  rights asks once through Windows and runs in a short-lived helper while the app keeps
+  running; the helper checks the plan again and accepts only the kinds of steps it knows.
+
+### Changed
+
+- **The audit log names who acted**: you, or the agent that asked (Claude Code, OpenCode,
+  another MCP program), next to the decision you made.
+- **Long jobs can be cancelled** where they offer it: a Cancel button stops them at the
+  next safe point.
+
 ## [1.6.0] - 2026-12-29
 
 ### Added
