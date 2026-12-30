@@ -7,5 +7,9 @@ test-elevated-start.ps1  CI only: installs the app with the widgets, updates it
                          while they run, checks its administrator
                          sign-in task, uninstalls and checks it is gone.
 
+test-agent-elevated.ps1  Manual: builds the app with `agent-test-helper` and
+                         runs the agents' elevated helper end to end (one UAC
+                         prompt; the test step changes nothing).
+
 test-widgets.ps1         Runs the tests of the widgets program in the workflows,
                          gives a failure a second chance and reports the reason.

@@ -25,6 +25,8 @@
 //! - [`store`]: [`AgentStore`], the SQLite database of runs, tool calls,
 //!   plans, the undo journal and saved tasks.
 //! - [`error`]: [`ToolError`], the readable error every tool returns.
+//! - [`elevated`]: the one-time elevated helper that runs a plan's
+//!   administrator steps (ADR-007).
 //!
 //! A `Read` tool answers at once. A `Change` or `Command` tool only *plans*:
 //! it returns a [`PlanDraft`] and must not change the system while doing so.
@@ -36,6 +38,7 @@
 //! shared has to be edited. See `docs/agents/architecture.md`.
 
 pub mod approval;
+pub mod elevated;
 pub mod engine;
 pub mod error;
 pub mod exec;

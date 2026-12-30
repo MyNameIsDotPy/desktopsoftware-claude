@@ -22,6 +22,8 @@ parallel without editing a shared enum:
                   journal first), ElevatedRunner/ElevatedSession seam (one admin
                   session per plan), StepStatus
   journal.rs      history view (Unsure after a crash) and undo of a plan or step
+  elevated/       the one-time elevated helper: pipe protocol, allowlist, app and
+                  helper sides (see elevated/README.txt)
   engine/         Engine facade, EngineEvents and AuditSink seams (see
                   engine/README.txt)
   mcp/            the MCP server on 127.0.0.1: guards, tokens, tools/list and
