@@ -13,7 +13,9 @@ crates with their own tests.
 listener, the helper and background triggers.
 **Consequences.** Most code is tested without a window. `core-agents` depends
 on `core-files`, `core-cleaner`, `core-process`, `core-system`,
-`core-debloat`, `core-model`, never on `tauri`.
+`core-debloat`, `core-metrics` (disks and SMART only, without NVML),
+`core-model`, never on `tauri`. State that only the app knows, such as the
+app's own debloat backups, is supplied by the app (T1.10).
 
 ## ADR-002 MCP over Streamable HTTP on 127.0.0.1, with `rmcp`
 

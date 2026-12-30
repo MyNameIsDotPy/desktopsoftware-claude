@@ -1144,3 +1144,51 @@ fn planning_changes_nothing() {
         assert_eq!(snapshot(&root.path), before, "{tool} changed the disk");
     }
 }
+
+// ------------------------------------------------------------- with engine
+
+#[test]
+fn sort_through_the_engine_and_undo() {
+    use crate::approval::WaitMode;
+    use crate::engine::{ApproveOutcome, CallOutcome, Engine, EngineParts, USER_ACTOR};
+    use crate::store::{AgentStore, PlanState};
+
+    let root = TempRoot::new("engine");
+    let a = root.file("a.jpg", b"a");
+    let b = root.file("b.pdf", b"b");
+    let policy = policy(&[(&root, Access::ReadWrite)]);
+    let engine = Engine::new(EngineParts::new(
+        Arc::new(registry()),
+        Arc::new(AgentStore::open_in_memory().unwrap()),
+        policy.clone(),
+    ));
+    let ctx = ctx_for(policy);
+    let outcome = engine
+        .call_tool(
+            &ctx,
+            "files_sort",
+            json!({ "folder": root.path, "rule": { "kind": "byType" } }),
+            WaitMode::Queue,
+            &mut |_| {},
+        )
+        .unwrap();
+    let CallOutcome::Plan(planned) = outcome else {
+        panic!("expected a plan");
+    };
+    assert_eq!(planned.state, PlanState::Pending);
+    assert!(a.exists() && b.exists(), "nothing runs before approval");
+    let record = engine.store().get_plan(&planned.plan_id).unwrap().unwrap();
+    let approved = engine
+        .approve(&planned.plan_id, &record.plan.hash, USER_ACTOR)
+        .unwrap();
+    let ApproveOutcome::Executed(report) = approved else {
+        panic!("nobody was waiting, so the plan runs here");
+    };
+    assert_eq!(report.state, PlanState::Done, "{report:?}");
+    assert!(root.join(r"Images\a.jpg").exists());
+    assert!(root.join(r"Documents\b.pdf").exists());
+    let undone = engine.undo_plan(&planned.plan_id, USER_ACTOR).unwrap();
+    assert_eq!(undone.undone.len(), 4, "{undone:?}");
+    assert!(a.exists() && b.exists());
+    assert!(!root.join("Images").exists() && !root.join("Documents").exists());
+}

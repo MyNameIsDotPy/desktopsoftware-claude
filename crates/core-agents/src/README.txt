@@ -13,6 +13,14 @@ parallel without editing a shared enum:
   step.rs         StepHandler trait and the StepHandlers registry by kind
   registry.rs     ToolRegistry: tools and step handlers, checked calls
   policy/         PathPolicy: roots, always-denied list, path checks
-  tools/          the tools agents call (files/ so far, see tools/README.txt)
+  tools/          the tools agents call (see tools/README.txt)
   store/         AgentStore: SQLite runs, messages, tool calls, plans,
                   journal and saved tasks (see store/README.txt)
+  approval.rs     ApprovalQueue: submit (wait or queue), approve by hash, deny,
+                  expire
+  exec.rs         Executor: runs approved plans step by step (fingerprints,
+                  journal first), ElevatedRunner/ElevatedSession seam (one admin
+                  session per plan), StepStatus
+  journal.rs      history view (Unsure after a crash) and undo of a plan or step
+  engine/         Engine facade, EngineEvents and AuditSink seams (see
+                  engine/README.txt)

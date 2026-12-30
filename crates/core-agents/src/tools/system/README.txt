@@ -1,0 +1,22 @@
+crates/core-agents/src/tools/system/
+====================================
+
+Read-only tools over the app's own system features (task T1.7). They call
+only the listing and planning functions the app's pages call; nothing here
+changes the system.
+
+  mod.rs          register(), the shared spec and result helpers
+  source.rs       SystemSource (the Windows calls, behind a trait) and
+                  LiveSource (the real one)
+  args.rs         strict argument parsing with readable errors
+  format.rs       sizes, plurals, cutting long texts
+  overview.rs     system_overview
+  startup.rs      system_startup_list
+  services.rs     system_services_list    (filter, limit)
+  processes.rs    system_processes_list   (sortBy, limit)
+  cleaner.rs      system_cleaner_scan     (categories)
+  debloat.rs      system_debloat_state
+  disk_health.rs  system_disk_health
+  fake.rs         the fake SystemSource the unit tests use
+
+Live tests against the real system: crates/core-agents/tests/system_live.rs.

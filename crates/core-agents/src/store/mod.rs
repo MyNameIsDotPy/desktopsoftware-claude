@@ -13,7 +13,7 @@
 //!   engine shares it through an `Arc`. Each method holds the lock for its
 //!   whole statement or transaction, so compare-and-set updates are atomic.
 //! - WAL journal, `busy_timeout` 5000 ms, foreign keys on.
-//! - Schema versions through `PRAGMA user_version` ([`migrate`]); a database
+//! - Schema versions through `PRAGMA user_version` (`migrate.rs`); a database
 //!   from a newer app is refused, never guessed at.
 //! - A stored plan is checked against its hash whenever it is loaded; a
 //!   mismatch is an error, never a plan that runs. Lists leave such a plan
