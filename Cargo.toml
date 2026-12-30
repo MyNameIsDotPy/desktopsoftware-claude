@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/app", "crates/core-model", "crates/core-metrics", "crates/core-storage", "crates/core-cleaner", "crates/core-system", "crates/core-debloat", "crates/core-update", "crates/core-files", "crates/core-process", "crates/core-drivers", "crates/core-widgets", "crates/core-color", "crates/updater", "crates/uninstaller"]
+members = ["crates/app", "crates/core-model", "crates/core-metrics", "crates/core-storage", "crates/core-cleaner", "crates/core-system", "crates/core-debloat", "crates/core-update", "crates/core-files", "crates/core-process", "crates/core-drivers", "crates/core-widgets", "crates/core-color", "crates/updater", "crates/uninstaller", "crates/core-agents"]
 # The widgets are a program of their own, under another licence.
 exclude = ["vendor/smooth"]
 

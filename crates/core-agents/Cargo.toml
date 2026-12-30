@@ -1,0 +1,17 @@
+[package]
+name = "core-agents"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Agent automation engine: tools, plans, path policy and registry (no Tauri)."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+thiserror.workspace = true
+# Random plan and run ids (v4). Already in the dependency tree through Tauri.
+uuid = { version = "1", features = ["v4"] }
