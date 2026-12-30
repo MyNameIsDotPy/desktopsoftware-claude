@@ -25,5 +25,5 @@ UAC prompt per plan; never a shell command.
   tests.rs      sessions end to end without elevation: in memory, and over a
                 real pipe in one process
 
-The app's entry point is crates/app/src/agents_elevated.rs; the manual end-to-end
+The app's entry point is crates/app/src/agents/elevated.rs; the manual end-to-end
 run (one UAC prompt) is scripts/test-agent-elevated.ps1.

@@ -50,9 +50,14 @@ from this file (task T1.13).
    for the current user only and `FILE_FLAG_FIRST_PIPE_INSTANCE`, and a
    random 32-byte nonce.
 3. It starts `<own exe> --agent-elevated <pipe> <nonce-hash>` with `runas`.
-4. The helper connects, checks the server's process id
-   (`GetNamedPipeServerProcessId`) is its parent and that its image path is
-   the same exe, sends the nonce, receives the plan.
+4. The helper checks it is elevated, connects (identification level only,
+   so the app can't impersonate it), and checks the server's process id
+   (`GetNamedPipeServerProcessId`) is its parent, with the same exe image
+   path and the same user. The app checks the client
+   (`GetNamedPipeClientProcessId`) is exactly the process `runas` started,
+   with the same exe, elevated, as the same user; only then does it send
+   the nonce and the plan. The helper checks the nonce against the hash on
+   its command line.
 5. It re-validates the plan (policy, fingerprints, allowed elevated step
    kinds), executes, sends each step's journal data and result back, exits.
 6. Timeout 120 s with no client -> the pipe is closed, the plan stays approved

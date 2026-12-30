@@ -30,6 +30,7 @@
 
 pub mod acl;
 pub mod audit;
+pub mod elevated;
 pub mod events;
 pub mod ipc;
 pub mod mcp;
@@ -45,13 +46,13 @@ use core_agents::approval::WaitMode;
 use core_agents::engine::{
     ApproveOutcome, AuditSink, Clock, Engine, EngineEvents, EngineParts, USER_ACTOR, system_clock,
 };
-use core_agents::exec::ExecutionReport;
+use core_agents::exec::{ElevatedRunner, ExecutionReport};
 use core_agents::journal::{History, UndoReport};
 use core_agents::mcp::{PolicySource, TokenAuth};
 use core_agents::store::{PlanList, PlanRecord, RunState};
 use core_agents::{
     AgentStore, PathPolicy, PlanId, Root, RunId, RunnerKind, SkippedRoot, Source, ToolCtx,
-    ToolError, ToolRegistry, tools,
+    ToolError, ToolRegistry,
 };
 use tauri::{AppHandle, Manager};
 
@@ -88,6 +89,8 @@ pub struct Parts {
     pub events: Arc<dyn EngineEvents>,
     pub emit: Arc<dyn Emit>,
     pub audit: Arc<dyn AuditSink>,
+    /// Runs the administrator steps (the elevated helper in the app).
+    pub elevated: Arc<dyn ElevatedRunner>,
     pub tokens: AgentTokens,
     pub token_path: PathBuf,
     pub token_error: Option<String>,
@@ -116,17 +119,52 @@ impl std::fmt::Debug for Agents {
     }
 }
 
-/// The tools agents get: engine, files, system, projects.
+/// The tools agents get: engine, files, system, projects
+/// ([`core_agents::default_registry`]). The app's engine and the elevated
+/// helper ([`elevated`]) both build their registry here. With the
+/// `agent-test-helper` feature the test step `test.admin_echo` is added.
 pub fn registry(store: Arc<AgentStore>) -> Result<ToolRegistry, String> {
-    let mut registry = ToolRegistry::new();
     let failed = |error: core_agents::RegistryError| {
         format!("The agent tools could not be set up: {error}.")
     };
-    tools::engine::register(&mut registry, store).map_err(failed)?;
-    tools::files::register(&mut registry).map_err(failed)?;
-    tools::system::register(&mut registry).map_err(failed)?;
-    tools::projects::register(&mut registry).map_err(failed)?;
+    #[cfg_attr(not(feature = "agent-test-helper"), allow(unused_mut))]
+    let mut registry = core_agents::default_registry(store).map_err(failed)?;
+    #[cfg(feature = "agent-test-helper")]
+    core_agents::elevated::test_kind::register(&mut registry).map_err(failed)?;
     Ok(registry)
+}
+
+/// The folders the agents' policy always denies besides the standard list:
+/// the app's data folder and its log folder. The elevated helper uses the
+/// same list.
+pub fn extra_denied(data: &Path) -> Vec<PathBuf> {
+    vec![data.to_path_buf(), crate::logging::log_directory()]
+}
+
+/// The app's main window as a raw `HWND`, the owner of the elevated
+/// helper's UAC prompt (asked each time, as the window may be re-created).
+#[cfg(windows)]
+fn main_window(app: &AppHandle) -> core_agents::elevated::OwnerWindow {
+    let app = app.clone();
+    Arc::new(move || {
+        app.get_webview_window("main")
+            .and_then(|window| window.hwnd().ok())
+            .map(|hwnd| hwnd.0 as isize)
+    })
+}
+
+/// The elevated helper runner of the app (ADR-007).
+#[cfg(windows)]
+fn elevated_runner(app: &AppHandle, registry: Arc<ToolRegistry>) -> Arc<dyn ElevatedRunner> {
+    Arc::new(core_agents::elevated::PipeElevatedRunner::with_owner(
+        registry,
+        Some(main_window(app)),
+    ))
+}
+
+#[cfg(not(windows))]
+fn elevated_runner(_app: &AppHandle, _registry: Arc<ToolRegistry>) -> Arc<dyn ElevatedRunner> {
+    Arc::new(core_agents::exec::NoElevation)
 }
 
 /// Marks runs left running by a crash (or a closed app) as failed.
@@ -179,6 +217,7 @@ impl Agents {
         );
         engine_parts.events = parts.events;
         engine_parts.audit = parts.audit;
+        engine_parts.elevated = parts.elevated;
         engine_parts.clock = parts.clock.clone();
         let engine = Arc::new(Engine::new(engine_parts));
         match engine.recover_interrupted() {
@@ -217,7 +256,7 @@ impl Agents {
             Arc::new(AgentStore::open(&data.join(STORE_FILE)).map_err(|error| error.to_string())?);
         let settings = app.state::<SettingsStore>();
         let saved = settings.get().agents.roots;
-        let extra_denied = vec![data.to_path_buf(), crate::logging::log_directory()];
+        let extra_denied = extra_denied(data);
         let (policy, loaded) = AppPolicy::load(saved.as_deref(), extra_denied)?;
         if loaded == Loaded::Defaults {
             let roots = policy::to_settings(policy.current().roots());
@@ -246,8 +285,13 @@ impl Agents {
                 });
             Duration::from_secs(60 * u64::from(minutes))
         });
+        let registry = registry(store.clone())?;
+        // The helper's runner checks plans against the same tools before
+        // the UAC prompt.
+        let elevated = elevated_runner(app, Arc::new(registry.clone()));
         Ok(Self::from_parts(Parts {
-            registry: registry(store.clone())?,
+            registry,
+            elevated,
             store,
             policy,
             events: Arc::new(AppEvents(app.clone())),

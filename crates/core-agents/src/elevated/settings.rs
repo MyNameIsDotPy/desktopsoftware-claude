@@ -7,12 +7,17 @@
 //! over the pipe would be one more thing to trust). It reads the saved
 //! settings file itself, read-only, and builds the policy the way the app
 //! does: [`PathPolicy::from_settings`] with the roots stored under
-//! `agents.roots` (task T1.10's `agents` settings object) and the app's
-//! data folder as an extra denied path.
+//! `agents.roots` and the app's own folders as extra denied paths.
 //!
-//! Fails closed: a missing file or a missing `agents.roots` gives a policy
-//! with **no** roots (every path a step names is then refused), never the
-//! default roots; a file that cannot be read or parsed is an error.
+//! The stored form is the app's `AgentSettings` (camelCase):
+//! `{"agents":{"roots":[{"path":"C:\\Work","access":"read"|"readWrite"}]}}`.
+//! It is read as leniently as the app reads it: a root that doesn't parse
+//! is left out.
+//!
+//! Fails closed: a missing or unreadable file, a missing `agents` object,
+//! `roots: null` (the app has not stored its defaults yet) or roots that
+//! are not a list all give a policy with **no** roots, never the default
+//! roots. Every path a step names is then refused.
 
 use std::path::{Path, PathBuf};
 
@@ -24,26 +29,38 @@ pub const AGENTS_KEY: &str = "agents";
 /// The field of [`AGENTS_KEY`] that holds the roots.
 pub const ROOTS_KEY: &str = "roots";
 
-/// The stored roots in the settings text `text` (empty when absent).
-pub fn roots_from_settings(text: &str) -> Result<PolicySettings, String> {
-    let value: serde_json::Value = serde_json::from_str(text)
-        .map_err(|err| format!("The app's settings could not be read: {err}."))?;
-    let Some(roots) = value.get(AGENTS_KEY).and_then(|a| a.get(ROOTS_KEY)) else {
-        return Ok(PolicySettings::default());
+/// The stored roots in the settings text `text`; empty when the text, the
+/// object or the list is missing or unreadable. Roots that don't parse are
+/// left out.
+pub fn roots_from_settings(text: &str) -> PolicySettings {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+        return PolicySettings::default();
     };
-    let roots: Vec<Root> = serde_json::from_value(roots.clone())
-        .map_err(|err| format!("The agents' folders in the settings are not valid: {err}."))?;
-    Ok(PolicySettings { roots })
+    let Some(serde_json::Value::Array(items)) =
+        value.get(AGENTS_KEY).and_then(|a| a.get(ROOTS_KEY))
+    else {
+        return PolicySettings::default();
+    };
+    let roots: Vec<Root> = items
+        .iter()
+        .filter_map(|item| serde_json::from_value(item.clone()).ok())
+        .collect();
+    PolicySettings { roots }
 }
 
 /// The policy from the settings file at `settings_path`, read-only, with
-/// `extra_denied` (the app's data folder). Roots that are no longer valid
-/// are skipped, as in the app.
+/// `extra_denied` (the app's data and log folders). Roots that are no
+/// longer valid are skipped, as in the app. Fails only if the denied list
+/// itself can't be built.
 pub fn load_policy(settings_path: &Path, extra_denied: Vec<PathBuf>) -> Result<PathPolicy, String> {
     let settings = match std::fs::read_to_string(settings_path) {
-        Ok(text) => roots_from_settings(&text)?,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => PolicySettings::default(),
-        Err(err) => return Err(format!("The app's settings could not be read: {err}.")),
+        Ok(text) => roots_from_settings(&text),
+        Err(err) => {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(%err, "elevated helper could not read the settings");
+            }
+            PolicySettings::default()
+        }
     };
     let (policy, skipped) = PathPolicy::from_settings(settings, extra_denied)
         .map_err(|err| format!("The agents' folders could not be used: {err}"))?;
@@ -62,34 +79,39 @@ mod tests {
     fn roots_are_read_from_the_agents_object() {
         let text = r#"{
             "theme": "dark",
-            "agents": { "roots": [ { "path": "C:\\Work", "access": "read" } ], "other": 1 }
+            "agents": {
+                "roots": [
+                    { "path": "C:\\Work", "access": "read" },
+                    { "path": 1 },
+                    { "path": "D:\\Data", "access": "readWrite" }
+                ],
+                "mcpPort": 1
+            }
         }"#;
-        let settings = roots_from_settings(text).unwrap();
-        assert_eq!(settings.roots.len(), 1);
+        let settings = roots_from_settings(text);
+        assert_eq!(settings.roots.len(), 2);
         assert_eq!(settings.roots[0].path, PathBuf::from(r"C:\Work"));
         assert_eq!(settings.roots[0].access, Access::Read);
+        assert_eq!(settings.roots[1].access, Access::ReadWrite);
     }
 
     #[test]
-    fn missing_roots_mean_no_roots() {
-        assert!(roots_from_settings("{}").unwrap().roots.is_empty());
-        assert!(
-            roots_from_settings(r#"{"agents":{}}"#)
-                .unwrap()
-                .roots
-                .is_empty()
-        );
+    fn missing_or_bad_roots_mean_no_roots() {
+        for text in [
+            "{}",
+            r#"{"agents":{}}"#,
+            r#"{"agents":{"roots":null}}"#,
+            r#"{"agents":{"roots":"C:\\"}}"#,
+            r#"{"agents":null}"#,
+            "not json",
+            "",
+        ] {
+            assert!(roots_from_settings(text).roots.is_empty(), "{text}");
+        }
     }
 
     #[test]
-    fn bad_settings_are_errors() {
-        assert!(roots_from_settings("not json").is_err());
-        assert!(roots_from_settings(r#"{"agents":{"roots":"C:\\"}}"#).is_err());
-        assert!(roots_from_settings(r#"{"agents":{"roots":[{"path":1}]}}"#).is_err());
-    }
-
-    #[test]
-    fn a_missing_file_gives_an_empty_policy() {
+    fn a_missing_or_broken_file_gives_an_empty_policy() {
         let dir =
             std::env::temp_dir().join(format!("core-agents-elevated-{}", uuid::Uuid::new_v4()));
         let policy = load_policy(&dir.join("settings.json"), vec![]).unwrap();
@@ -97,7 +119,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("settings.json");
         std::fs::write(&path, "{ broken").unwrap();
-        assert!(load_policy(&path, vec![]).is_err());
+        assert!(load_policy(&path, vec![]).unwrap().roots().is_empty());
         // Roots that cannot be used are skipped, as in the app.
         std::fs::write(
             &path,

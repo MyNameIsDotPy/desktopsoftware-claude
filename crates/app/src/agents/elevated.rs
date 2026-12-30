@@ -30,11 +30,10 @@
 //! administrator rights once, runs and undoes the test step
 //! `test.admin_echo` in the helper and writes what happened to `<out>`.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
-use core_agents::ToolRegistry;
 use core_agents::elevated::SWITCH;
+use core_agents::{AgentStore, ToolRegistry};
 
 /// The switch of the manual end-to-end test (feature `agent-test-helper`).
 #[cfg(feature = "agent-test-helper")]
@@ -51,41 +50,38 @@ pub fn serve_if_asked() {
     }
 }
 
-/// The tools and step handlers, as the app registers them.
+/// The helper's tools: the app's own registry ([`super::registry`]), so
+/// the helper knows exactly the tools and step kinds the app knows. The
+/// engine tools get an in-memory store: the helper never opens the agents
+/// database (it only runs step handlers).
 #[cfg_attr(not(windows), allow(dead_code))]
-fn registry() -> ToolRegistry {
-    let mut registry = ToolRegistry::new();
-    let registered = core_agents::tools::files::register(&mut registry)
-        .and_then(|()| core_agents::tools::projects::register(&mut registry))
-        .and_then(|()| core_agents::tools::system::register(&mut registry));
-    #[cfg(feature = "agent-test-helper")]
-    let registered =
-        registered.and_then(|()| core_agents::elevated::test_kind::register(&mut registry));
-    if let Err(error) = registered {
-        // A registry without the failing family: its steps are refused.
-        eprintln!("agent tools could not be registered: {error}");
-    }
-    registry
-}
-
-/// The app's data folder and settings file, found as before Tauri starts.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn data_and_settings() -> Option<(PathBuf, PathBuf)> {
-    let data = crate::settings::saved_data_dir()?;
-    let settings = data.join("settings.json");
-    Some((data, settings))
+fn registry() -> Result<ToolRegistry, String> {
+    let store = AgentStore::open_in_memory().map_err(|error| error.to_string())?;
+    super::registry(Arc::new(store))
 }
 
 #[cfg(windows)]
 fn helper(args: &[String]) -> i32 {
     use core_agents::elevated::{HelperExit, HelperSetup, run_helper};
-    let Some((data, settings_path)) = data_and_settings() else {
+    let (Some(data), Some(settings_path)) = (
+        crate::settings::saved_data_dir(),
+        crate::settings::saved_settings_path(),
+    ) else {
         return HelperExit::BadArguments.code();
     };
+    let registry = match registry() {
+        Ok(registry) => registry,
+        Err(error) => {
+            // Without tools every step would be refused anyway.
+            eprintln!("{error}");
+            return HelperExit::Refused.code();
+        }
+    };
     let setup = HelperSetup {
-        registry: Arc::new(registry()),
+        registry: Arc::new(registry),
         settings_path,
-        extra_denied: vec![data],
+        // The same folders the app's policy always denies.
+        extra_denied: super::extra_denied(&data),
     };
     run_helper(args, setup).code()
 }
@@ -123,7 +119,7 @@ fn selftest(args: &[String]) -> i32 {
             now,
         )
         .map_err(|e| e.to_string())?;
-        let runner = PipeElevatedRunner::new(Arc::new(registry()));
+        let runner = PipeElevatedRunner::new(Arc::new(registry()?));
         let mut session = runner.open(&plan).map_err(|e| e.to_string())?;
         let journal = session
             .run_step(&plan.steps[0])
@@ -156,4 +152,60 @@ fn selftest(args: &[String]) -> i32 {
 #[cfg(all(not(windows), feature = "agent-test-helper"))]
 fn selftest(_args: &[String]) -> i32 {
     2
+}
+
+#[cfg(test)]
+mod tests {
+    use core_agents::Access;
+    use core_agents::elevated::settings::roots_from_settings;
+
+    use crate::settings::{AgentRoot, AppSettings};
+
+    /// The helper reads exactly the roots the app saves.
+    #[test]
+    fn the_helper_reads_the_roots_the_app_saves() {
+        let mut settings = AppSettings::default();
+        settings.agents.roots = Some(vec![
+            AgentRoot {
+                path: r"C:\Users\me\Downloads".into(),
+                access: Access::ReadWrite,
+            },
+            AgentRoot {
+                path: r"D:\Projects".into(),
+                access: Access::Read,
+            },
+        ]);
+        let text = serde_json::to_string(&settings).unwrap();
+        let read = roots_from_settings(&text);
+        let saved = settings.agents.roots.unwrap();
+        assert_eq!(read.roots.len(), saved.len());
+        for (read, saved) in read.roots.iter().zip(&saved) {
+            assert_eq!(read.path, std::path::PathBuf::from(&saved.path));
+            assert_eq!(read.access, saved.access);
+        }
+    }
+
+    /// Before the app stores its defaults (`roots: null`), the helper has
+    /// no roots: it never falls back to the defaults itself.
+    #[test]
+    fn unsaved_roots_mean_none_in_the_helper() {
+        let text = serde_json::to_string(&AppSettings::default()).unwrap();
+        assert!(roots_from_settings(&text).roots.is_empty());
+    }
+
+    #[test]
+    fn the_helper_has_the_app_tools() {
+        let registry = super::registry().unwrap();
+        let store = std::sync::Arc::new(core_agents::AgentStore::open_in_memory().unwrap());
+        let app = crate::agents::registry(store).unwrap();
+        let names = |r: &core_agents::ToolRegistry| {
+            r.specs().into_iter().map(|s| s.name).collect::<Vec<_>>()
+        };
+        assert_eq!(names(&registry), names(&app));
+        assert_eq!(
+            registry.step_handlers().kinds(),
+            app.step_handlers().kinds()
+        );
+        assert!(registry.find("files_move").is_some());
+    }
 }

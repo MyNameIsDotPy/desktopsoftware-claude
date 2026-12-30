@@ -8,7 +8,6 @@
 //! it can be mocked and unit-tested without a WebView.
 
 pub mod agents;
-mod agents_elevated;
 pub mod audit;
 mod idle;
 pub mod ipc;
@@ -156,7 +155,7 @@ fn ignore_webview_overrides() {
 pub fn run() {
     ipc::widgets::help_with_keys_if_asked();
     // `--agent-elevated`: the one-time elevated helper; no window, exits.
-    agents_elevated::serve_if_asked();
+    agents::elevated::serve_if_asked();
     // Started by our own elevated relaunch: let the old copy exit first so
     // the single-instance check doesn't mistake it for a running instance.
     core_system::elevation::wait_for_relauncher(5_000);

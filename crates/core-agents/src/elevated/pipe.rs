@@ -28,7 +28,7 @@ use std::time::Duration;
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_BROKEN_PIPE, ERROR_CANCELLED, ERROR_IO_PENDING, ERROR_NO_DATA,
     ERROR_PIPE_CONNECTED, ERROR_PIPE_NOT_CONNECTED, GENERIC_READ, GENERIC_WRITE, GetLastError,
-    HANDLE, INVALID_HANDLE_VALUE, LocalFree, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    HANDLE, HWND, INVALID_HANDLE_VALUE, LocalFree, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -536,8 +536,10 @@ pub fn wait_for_client(
 pub const UAC_REFUSED: &str =
     "Windows didn't get your permission, so the steps that need administrator rights didn't run.";
 
-/// Starts `exe` with `args` through `runas` (the UAC prompt), hidden.
-pub fn launch_runas(exe: &Path, args: &str) -> Result<Process, ToolError> {
+/// Starts `exe` with `args` through `runas` (the UAC prompt), hidden. The
+/// prompt is owned by window `owner` (a raw `HWND`) when given, so it comes
+/// up in front of the app instead of behind it.
+pub fn launch_runas(exe: &Path, args: &str, owner: Option<isize>) -> Result<Process, ToolError> {
     let verb = wide(OsStr::new("runas"));
     let file = wide(exe.as_os_str());
     let params = wide(OsStr::new(args));
@@ -551,6 +553,7 @@ pub fn launch_runas(exe: &Path, args: &str) -> Result<Process, ToolError> {
         info.lpFile = file.as_ptr();
         info.lpParameters = params.as_ptr();
         info.nShow = SW_HIDE;
+        info.hwnd = owner.map_or(std::ptr::null_mut(), |hwnd| hwnd as HWND);
         if ShellExecuteExW(&mut info) == 0 {
             let code = GetLastError();
             return Err(ToolError::Failed(if code == ERROR_CANCELLED {
@@ -585,10 +588,25 @@ pub trait HelperLauncher: Send + Sync {
     fn launch(&self, pipe: &str, nonce_hash: &str) -> Result<Launched, ToolError>;
 }
 
+/// Gives the window (a raw `HWND`) that owns the UAC prompt, asked each
+/// time a helper starts (the window may be re-created or hidden).
+pub type OwnerWindow = Arc<dyn Fn() -> Option<isize> + Send + Sync>;
+
 /// The real launcher: this exe, `--agent-elevated <pipe> <nonce-hash>`,
-/// through `runas`.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct RunasLauncher;
+/// through `runas`, the prompt owned by `owner`'s window if it gives one.
+#[derive(Default, Clone)]
+pub struct RunasLauncher {
+    /// The window that owns the prompt.
+    pub owner: Option<OwnerWindow>,
+}
+
+impl std::fmt::Debug for RunasLauncher {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RunasLauncher")
+            .field("owner", &self.owner.is_some())
+            .finish()
+    }
+}
 
 impl HelperLauncher for RunasLauncher {
     fn launch(&self, pipe: &str, nonce_hash: &str) -> Result<Launched, ToolError> {
@@ -597,7 +615,8 @@ impl HelperLauncher for RunasLauncher {
                 "The app could not find its own program file: {err}."
             ))
         })?;
-        let process = launch_runas(&me.image, &format!("{SWITCH} {pipe} {nonce_hash}"))?;
+        let owner = self.owner.as_ref().and_then(|window| window());
+        let process = launch_runas(&me.image, &format!("{SWITCH} {pipe} {nonce_hash}"), owner)?;
         // SAFETY: an open process handle.
         let pid = unsafe { GetProcessId(process.0.0) };
         if pid == 0 {
@@ -653,11 +672,18 @@ impl std::fmt::Debug for PipeElevatedRunner {
 }
 
 impl PipeElevatedRunner {
-    /// The real runner: `runas`, process checks, [`CONNECT_TIMEOUT`].
+    /// The real runner: `runas` (prompt without an owner window), process
+    /// checks, [`CONNECT_TIMEOUT`].
     pub fn new(registry: Arc<ToolRegistry>) -> Self {
+        Self::with_owner(registry, None)
+    }
+
+    /// The real runner with the UAC prompt owned by `owner`'s window (the
+    /// app's main window), asked when each helper starts.
+    pub fn with_owner(registry: Arc<ToolRegistry>, owner: Option<OwnerWindow>) -> Self {
         Self::with_parts(
             registry,
-            Box::new(RunasLauncher),
+            Box::new(RunasLauncher { owner }),
             Box::new(ProcessClientCheck),
             CONNECT_TIMEOUT,
         )

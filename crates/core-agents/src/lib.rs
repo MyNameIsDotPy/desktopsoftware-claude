@@ -66,3 +66,4 @@ pub use registry::{RegistryError, ToolRegistry};
 pub use step::{StepHandler, StepHandlers};
 pub use store::{AgentStore, StoreError};
 pub use tool::{Risk, RunnerKind, Source, Tier, Tool, ToolCtx, ToolOutcome, ToolResult, ToolSpec};
+pub use tools::default_registry;

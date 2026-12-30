@@ -48,7 +48,7 @@ use std::time::Duration;
 
 pub use helper::{HelperConfig, HelperExit, serve};
 #[cfg(windows)]
-pub use pipe::{HelperSetup, PipeElevatedRunner, run_helper};
+pub use pipe::{HelperSetup, OwnerWindow, PipeElevatedRunner, run_helper};
 pub use session::PipeSession;
 
 /// The command-line switch of the helper mode:
