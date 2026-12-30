@@ -17,3 +17,5 @@ be added in parallel without editing a shared list.
              services, processes, cleaner scan, debloat state, disk health)
   projects/  project tools: find, git status, summary, outdated dependencies,
              run a project's own check (Command tier)
+  shell/     run_command: one PowerShell command in a root, after the user
+             allows the exact text (Command tier, never elevated)

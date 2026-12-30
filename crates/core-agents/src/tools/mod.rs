@@ -11,6 +11,7 @@ pub mod engine;
 pub mod files;
 pub mod output;
 pub mod projects;
+pub mod shell;
 pub mod system;
 
 use std::sync::Arc;
