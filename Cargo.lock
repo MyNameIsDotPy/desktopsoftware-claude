@@ -570,6 +570,7 @@ dependencies = [
 name = "core-agents"
 version = "1.6.0"
 dependencies = [
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.11.3",

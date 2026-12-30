@@ -11,6 +11,8 @@ description = "Agent automation engine: tools, plans, path policy and registry (
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+# The agents database (ADR-010); same version and features as core-storage.
+rusqlite = { version = "0.44", features = ["bundled"] }
 sha2 = "0.11"
 thiserror.workspace = true
 # Random plan and run ids (v4). Already in the dependency tree through Tauri.
