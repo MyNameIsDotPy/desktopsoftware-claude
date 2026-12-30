@@ -25,6 +25,9 @@ windows-sys = { version = "0.101", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_Environment",
+    # Runner processes (user_process::spawn_piped): the Job Object and pipes.
+    "Win32_System_JobObjects",
+    "Win32_System_Pipes",
     "Win32_System_Power",
     "Win32_System_Restore",
     "Win32_System_SystemInformation",

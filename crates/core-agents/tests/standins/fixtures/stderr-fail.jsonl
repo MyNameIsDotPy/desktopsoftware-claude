@@ -1,0 +1,4 @@
+{"type":"start","session":"ses_standin_5"}
+#!stderr-bulk 40000
+#!stderr fatal: unknown flag --bogus
+#!exit 3

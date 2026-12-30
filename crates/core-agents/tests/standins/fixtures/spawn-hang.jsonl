@@ -1,0 +1,4 @@
+{"type":"start","session":"ses_standin_3"}
+#!spawn-child
+{"type":"text","text":"child started"}
+#!hang
