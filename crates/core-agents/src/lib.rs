@@ -22,6 +22,8 @@
 //! - [`registry`]: [`ToolRegistry`], the list of tools and step handlers.
 //! - [`policy`]: [`PathPolicy`], the allowed folders and the always-denied
 //!   list every path argument is checked against.
+//! - [`store`]: [`AgentStore`], the SQLite database of runs, tool calls,
+//!   plans, the undo journal and saved tasks.
 //! - [`error`]: [`ToolError`], the readable error every tool returns.
 //!
 //! A `Read` tool answers at once. A `Change` or `Command` tool only *plans*:
@@ -40,6 +42,7 @@ pub mod plan;
 pub mod policy;
 pub mod registry;
 pub mod step;
+pub mod store;
 pub mod tool;
 
 pub use error::ToolError;
@@ -49,4 +52,5 @@ pub use plan::{PLAN_TTL_MS, Plan, PlanDraft, Step, Undoable};
 pub use policy::{Access, DeniedList, PathPolicy, PolicyError, PolicySettings, Root, SkippedRoot};
 pub use registry::{RegistryError, ToolRegistry};
 pub use step::{StepHandler, StepHandlers};
+pub use store::{AgentStore, StoreError};
 pub use tool::{Risk, RunnerKind, Source, Tier, Tool, ToolCtx, ToolOutcome, ToolResult, ToolSpec};
