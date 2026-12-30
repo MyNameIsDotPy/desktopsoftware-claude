@@ -237,6 +237,27 @@ Explorer: `core_system::user_process` is extended to pass pipe handles (spike
 in T2.2). If that cannot be done safely, runners are unavailable while the app
 is elevated, with a message saying why.
 
+**As built (T2.2).** De-elevated start works:
+- The three pipe ends are copied into Explorer and listed in
+  `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`. The child is created suspended with
+  Explorer as its parent, checked not to be elevated, put in a Job Object
+  (kill on close), then resumed. The copies in Explorer are closed right after
+  the process is created.
+- When Explorer can't be the parent, runners report "Agents can't start while
+  the app runs as administrator: <why>".
+- The child gets the app's environment minus the secrets the app owns.
+- **Timeouts.** The overall limit is 30 minutes. The idle limit is the
+  approval wait plus 2 minutes (`Timeouts::with_approval_wait`, which every
+  runner must use), because a CLI is silent while the user decides.
+- **No `.cmd` or `.bat` launchers**, because `cmd.exe` re-parses the
+  arguments. A runner resolves an npm launcher to the program it starts: the
+  quoted `.exe` (or `node.exe` plus script) in the launcher, accepted only if
+  it sits inside the launcher's own folder. On the owner's PC `claude.exe` is
+  native (winget), while `opencode.cmd` launches
+  `node_modules\@opencode\cli\bin\opencode.exe`.
+- A manual check from an elevated prompt is `scripts/test-runner-deelevated.ps1`.
+  The product owner runs it in T5.4.
+
 ## ADR-013 Background triggers only while the app runs
 
 **Decision.** Scheduler and folder watcher live in the app process (window or
@@ -276,6 +297,11 @@ loopback only by default.
   user info, path, query or fragment. Never a proxy, never a redirect.
 - **Tool models.** `/api/show` per installed model, four at a time; models
   whose capabilities include `tools`, cached for 60 s.
+- **Review answers.** Only those three loopback hosts are accepted, and a
+  proxy is never used. A model whose `show` fails is left out, while a server
+  that is down fails the whole call. The wait for the first chunk is 300 s,
+  because a cold 27B model took about 70 s here and larger ones take longer.
+  After that the idle limit is 120 s (T3.2 sets this).
 
 ## ADR-016 Network use by tools
 
