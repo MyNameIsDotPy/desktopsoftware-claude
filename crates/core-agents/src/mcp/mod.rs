@@ -40,6 +40,9 @@ use std::sync::Arc;
 
 pub use auth::{Session, TokenAuth, TokenTable, constant_time_eq};
 pub use handler::{CHANGE_SUFFIX, annotations_for};
+// The Ollama loop's tests check its tool answers match this.
+#[cfg(test)]
+pub(crate) use handler::call_result;
 
 use crate::engine::Engine;
 

@@ -11,8 +11,8 @@
 //! idle limit and there would be no overall limit. So the client owns a
 //! small tokio runtime (one worker thread) and wraps each async call in
 //! `block_on`, racing it against the cancel flag (checked every 50 ms), the
-//! idle limit and the overall limit. Dropping the response closes the
-//! connection, which makes Ollama stop generating. ADR-015 names async
+//! first-chunk and idle limits and the overall limit. Dropping the
+//! response closes the connection, which makes Ollama stop generating. ADR-015 names async
 //! `reqwest` with rustls; this is that, with a blocking surface.
 //!
 //! Every request: no proxy (the address is loopback by default, and a proxy
@@ -343,9 +343,9 @@ impl OllamaClient {
             .post(self.url("api/chat"))
             .json(&request.to_body())
             .send();
-        let sent =
-            self.rt
-                .block_on(guarded(send, &cancel, started + limits.idle, overall_until))?;
+        let sent = self
+            .rt
+            .block_on(guarded(send, &cancel, limits.first_chunk, overall_until))?;
         let response = match sent {
             Ok(Ok(response)) => response,
             Ok(Err(error)) => return Err(map_reqwest(&error, &self.address)),
@@ -369,6 +369,7 @@ impl OllamaClient {
             buf: Vec::new(),
             pending: Default::default(),
             eof: false,
+            got_data: false,
             done: false,
             finished: false,
         })

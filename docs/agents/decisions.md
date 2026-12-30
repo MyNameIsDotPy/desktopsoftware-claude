@@ -303,6 +303,27 @@ loopback only by default.
   because a cold 27B model took about 70 s here and larger ones take longer.
   After that the idle limit is 120 s (T3.2 sets this).
 
+## ADR-015b Ollama tool loop as built (T3.2)
+
+- **Same engine, no MCP hop.** `OllamaRunner` runs the loop on a worker
+  thread. Each tool call goes to `Engine::call_tool` with source
+  `Run { run_id, runner: ollama }`, an interactive wait and the run's cancel
+  flag. So the call is recorded and audited like an MCP call, and a waiting
+  plan is denied when the run stops.
+- **What the model sees.** The model gets the same thing an MCP client gets:
+  the summary text, then the structured content as JSON. Errors start with
+  `Error: `. Each answer is capped at 16 KB with a note. A test checks this
+  against the MCP server's own result builder. Arguments that aren't a JSON
+  object, and unknown tools, come back as error answers, and the run goes on.
+- **Limits.** At most 30 tool calls per run, after which the run fails with a
+  reason. `num_ctx` is the smaller of the model's context length and 32 K.
+  Before each request the loop estimates the tokens (bytes / 3, tool list
+  included). Over 80 % of the window, the oldest tool outputs become
+  `[older tool output removed]`. The system prompt, the user's request and
+  the newest round of tool outputs are kept.
+- **Events.** One `AssistantText` per model turn (not per token, so the store
+  keeps one message per turn), one `Thinking` per turn that thinks.
+
 ## ADR-016 Network use by tools
 
 **Decision.** Only `projects_outdated` goes online, for read-only version

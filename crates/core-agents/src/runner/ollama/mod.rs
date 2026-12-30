@@ -1,8 +1,12 @@
 // Copyright 2026 Tahsan Ahmed Rafat and contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! The HTTP client for a local Ollama server (ADR-015), used by the app's
-//! own tool loop.
+//! The app's own agent runner against a local Ollama server (ADR-015): the
+//! HTTP client and the tool loop.
+//!
+//! - [`OllamaRunner`] is the [`Runner`](crate::runner::Runner): no process,
+//!   the [`tool_loop`] runs on a worker thread and every tool call goes
+//!   through the same [`Engine`](crate::engine::Engine) as MCP calls.
 //!
 //! - [`OllamaClient::new`] checks the address: `http://` on `127.0.0.1`,
 //!   `localhost` or `[::1]` (any port) unless remote addresses are allowed.
@@ -24,8 +28,13 @@ pub mod chat;
 pub mod client;
 pub mod error;
 pub mod models;
+pub mod prompt;
+pub mod runner;
 pub mod tool_json;
+pub mod tool_loop;
 
+#[cfg(test)]
+mod loop_tests;
 #[cfg(test)]
 mod mock;
 #[cfg(test)]
@@ -39,4 +48,6 @@ pub use chat::{
 pub use client::{OllamaClient, TOOL_MODELS_TTL};
 pub use error::OllamaError;
 pub use models::{ModelDetails, ModelInfo, ToolModel};
+pub use runner::{OllamaHandle, OllamaRunner};
 pub use tool_json::{tool_json, tools_json};
+pub use tool_loop::{LoopSettings, TOOL_RESULT_MAX, ToolAnswer};
