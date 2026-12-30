@@ -8,3 +8,5 @@ be added in parallel without editing a shared list.
   mod.rs     the list of tool modules
   system/    read-only tools over the app's own features (overview, startup,
              services, processes, cleaner scan, debloat state, disk health)
+  projects/  project tools: find, git status, summary, outdated dependencies,
+             run a project's own check (Command tier)

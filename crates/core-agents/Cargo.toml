@@ -20,8 +20,16 @@ core-metrics = { path = "../core-metrics", default-features = false }
 core-model = { path = "../core-model" }
 core-process = { path = "../core-process" }
 core-system = { path = "../core-system" }
+# crates.io index lookups for `projects_outdated` (ADR-016); the version and
+# features core-update, core-drivers and core-widgets use.
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+# Comparing crate versions for `projects_outdated`; already in the tree.
+semver = "1"
 serde.workspace = true
 serde_json.workspace = true
+# Reading Cargo.toml / pyproject.toml for the project tools; the version
+# core-widgets uses.
+toml_edit = "0.25"
 tracing.workspace = true
 # The agents database (ADR-010); same version and features as core-storage.
 rusqlite = { version = "0.44", features = ["bundled"] }
