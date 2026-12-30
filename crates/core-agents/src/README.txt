@@ -32,3 +32,5 @@ parallel without editing a shared enum:
   runner/         Runner trait, RunEvent, ProcessRunner (pipes, Job Object,
                   de-elevated start, timeouts), RunGuard (per-run token),
                   RunRecorder (events into the store) (see runner/README.txt)
+  ollama/         the HTTP client for a local Ollama server: models, tool
+                  capability, streamed chat (see ollama/README.txt)

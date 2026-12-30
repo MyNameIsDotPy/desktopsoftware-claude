@@ -27,6 +27,7 @@
 //! - [`error`]: [`ToolError`], the readable error every tool returns.
 //! - [`elevated`]: the one-time elevated helper that runs a plan's
 //!   administrator steps (ADR-007).
+//! - [`ollama`]: the HTTP client for a local Ollama server (ADR-015).
 //!
 //! A `Read` tool answers at once. A `Change` or `Command` tool only *plans*:
 //! it returns a [`PlanDraft`] and must not change the system while doing so.
@@ -47,6 +48,7 @@ pub mod fingerprint;
 pub mod ids;
 pub mod journal;
 pub mod mcp;
+pub mod ollama;
 pub mod plan;
 pub mod policy;
 pub mod registry;

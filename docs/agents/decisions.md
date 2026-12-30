@@ -262,6 +262,21 @@ max 30 tool steps per run, context trimming by dropping the oldest tool
 outputs first, tool output capped at 16 KB per call. Address configurable,
 loopback only by default.
 
+## ADR-015a Ollama client as built (T3.1)
+
+- **Blocking API, async inside.** The engine and the tool loop are
+  synchronous, but `reqwest::blocking` can't be interrupted while it waits
+  and has only a per-read timeout. The client owns a one-thread tokio runtime
+  and races each request against the cancel flag (checked every 50 ms), an
+  idle limit (default 120 s, long enough for Ollama to load a large model
+  before the first byte) and an overall limit (default 15 min). Stopping
+  closes the connection, which makes Ollama stop generating.
+- **Address.** Only `http://` on exactly `127.0.0.1`, `localhost` or `[::1]`
+  (any port) unless remote addresses are allowed; then `https://` too. No
+  user info, path, query or fragment. Never a proxy, never a redirect.
+- **Tool models.** `/api/show` per installed model, four at a time; models
+  whose capabilities include `tools`, cached for 60 s.
+
 ## ADR-016 Network use by tools
 
 **Decision.** Only `projects_outdated` goes online, for read-only version
