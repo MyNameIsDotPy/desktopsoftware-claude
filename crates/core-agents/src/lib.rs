@@ -35,9 +35,13 @@
 //! (e.g. `"files.move"`) and typed parameters, and registers them; nothing
 //! shared has to be edited. See `docs/agents/architecture.md`.
 
+pub mod approval;
+pub mod engine;
 pub mod error;
+pub mod exec;
 pub mod fingerprint;
 pub mod ids;
+pub mod journal;
 pub mod plan;
 pub mod policy;
 pub mod registry;
